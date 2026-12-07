@@ -79,7 +79,7 @@ test('missing write receipt rejects', () => {
 
 // --- full loop, driven through the public loop + tool ports -----------------
 
-test('agent-safe task auto-merges on a scheduled run', async () => {
+test('agent-safe task auto-submits a Draft MR on a scheduled run', async () => {
   const run = await runWorkflow(main, {
     input: '[openmirror-scheduled] Run the openmirror pipeline for task=B2CBASE-DEMO-001',
   })
@@ -88,9 +88,11 @@ test('agent-safe task auto-merges on a scheduled run', async () => {
   assert.equal(data.task.id, 'B2CBASE-DEMO-001')
   assert.equal(data.write.commitSha, 'a1b2c3d')
   assert.equal(data.gate.decision, 'proceed')
-  assert.equal(data.merge.merged, true)
-  assert.equal(data.merge.auto, true)
-  assert.ok(run.calls.some((c) => c.name === 'openmirror_merge'))
+  // The account cannot merge — the pipeline submits a Draft MR and stops.
+  assert.equal(data.merge.submitted, true)
+  assert.equal(data.submit.draft, true)
+  assert.ok(data.mrIid != null)
+  assert.ok(run.calls.some((c) => c.name === 'openmirror_submit'))
 })
 
 test('interactive run gates merge on human approval', async () => {

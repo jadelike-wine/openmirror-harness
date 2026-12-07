@@ -79,12 +79,24 @@ blockers (conflicts, not-open) are reported as gate blockers. After a merge,
 live Jira workflow (`cfg.jira.transitions` ids `resolve: '5'`, `close: '701'`,
 resolution `完成`; cookie read from the env var named by `cfg.jira.cookieEnv`).
 
-Still to wire (later steps, same stage graph):
+Step 4 (done): the two stub ends are now real.
 
-- `openmirror_merge` → GitLab MR + a separate bot account's `/approve` + merge
-  (today it returns a receipt; the push/approve/merge API calls aren't wired)
-- `openmirror_discover` → GitLab issues / gate-debt ledger / failed CI (today it lists the
-  deterministic catalog so tests stay reproducible)
+- `openmirror_discover` queries Jira for open B2CBASE issues labelled
+  `agent-safe` (`cfg.jira.taskLabel`) in real mode — each issue becomes a
+  same-shape task (id/ticket/title/branch/agentSafe). Fixture entries stay
+  merged so a manually-seeded task still resolves; an unreachable Jira falls
+  back to the deterministic catalog.
+- `openmirror_submit` replaces the `openmirror_merge` stub: it pushes the
+  worktree branch and opens a **Draft MR** carrying the pipeline evidence
+  (`buildMrDescription`: dual-review verdicts, gate, checks, the Codex/gpt-6.1-sol
+  trailer), and stores the live `mrIid` in state. The account cannot merge —
+  the pipeline stops at the MR and the human reviewer approves + merges it
+  (the liujinyang flow). `openmirror_jira_close` therefore only runs after a
+  human merge, not inside the automated stage.
+
+What the pipeline intentionally does NOT do: call the GitLab merge or approve
+APIs, or pick a model/account — those stay out of the automated path and in
+the reviewer's hands for this pilot.
 
 Model endpoints/keys are chosen in **Settings → Models** (Agnes built-in accounts), never
 hardcoded in the plugin or config. `config/pipeline.json` holds repo root, worktrees dir,

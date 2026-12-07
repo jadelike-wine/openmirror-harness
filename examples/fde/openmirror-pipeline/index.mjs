@@ -19,6 +19,9 @@ import {
   buildReworkBrief,
   ensureMrReady,
   closeJiraIssue,
+  buildMrDescription,
+  submitMergeRequest,
+  discoverJiraTasks,
 } from './sessions.mjs'
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/tasks.json', import.meta.url)))
@@ -67,10 +70,25 @@ const byId = (id) => fixtures.tasks.find((t) => t.id === id)
 const tools = [
   tool(
     'openmirror_discover',
-    'List or select an agent-safe pipeline task from the deterministic fixture catalog.',
+    'List or select an agent-safe pipeline task: real mode queries Jira for open B2CBASE issues labelled agent-safe, fixture mode reads the deterministic catalog.',
     Type.Object({ task: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })), readOnly: Type.Optional(Type.Boolean()) }),
-    ({ task }) => {
+    async ({ task }, ctx) => {
       const list = fixtures.tasks.map((t) => ({ id: t.id, title: t.title, source: t.source, agentSafe: t.agentSafe, diffLines: t.diffLines }))
+      if (resolveMode() === 'real') {
+        // Real discovery: Jira open agent-safe tasks. Fixture entries stay merged
+        // in so a manually-seeded task id still resolves.
+        const cfg = loadConfig()
+        const cookie = cfg.jira?.cookieEnv ? process.env[cfg.jira.cookieEnv] : process.env.JIRA_BUGFIX_COOKIE
+        const live = await discoverJiraTasks(exec0(ctx), cookie)
+        if (!live.skipped) {
+          const merged = [...live.tasks.map((t) => ({ id: t.id, title: t.title, source: t.source, agentSafe: t.agentSafe, diffLines: t.diffLines })), ...list]
+          if (!task) return { task: null, candidates: merged, selected: 'none (list only)', live: live.tasks.length }
+          const hit = live.tasks.find((t) => t.id === task) ?? byId(task)
+          if (!hit) throw new Error('Unknown task id: ' + task)
+          return { task: { id: hit.id, title: hit.title, branch: hit.branch, ticket: hit.ticket ?? hit.id, source: hit.source, agentSafe: hit.agentSafe, diffLines: hit.diffLines }, candidates: merged, selected: hit.id, live: live.tasks.length }
+        }
+        // Jira unreachable: fall back to fixture, still runnable.
+      }
       if (!task) return { task: null, candidates: list, selected: 'none (list only)' }
       const found = byId(task)
       if (!found) throw new Error('Unknown task id: ' + task)
@@ -236,6 +254,30 @@ const tools = [
     },
     writeTool,
   ),
+  tool(
+    'openmirror_submit',
+    'Push the worktree branch and open a Draft GitLab MR carrying the pipeline evidence; returns the live mrIid. The account cannot merge — the MR is left for the reviewer to approve and merge.',
+    Type.Object({
+      task: Type.String({ minLength: 1, maxLength: 64 }),
+      write: Type.Optional(Type.Any()),
+      reviewA: Type.Optional(Type.Any()),
+      reviewB: Type.Optional(Type.Any()),
+      gate: Type.Optional(Type.Any()),
+    }),
+    async ({ task, write, reviewA, reviewB, gate }, ctx) => {
+      const found = byId(task)
+      if (!found) throw new Error('Unknown task id: ' + task)
+      const desc = buildMrDescription({ task: found, write, reviewA, reviewB, gate })
+      if (resolveMode() !== 'real') {
+        return { submitted: true, draft: true, mrIid: 5201, webUrl: 'fixture://mr/5201', desc }
+      }
+      const cfg = loadConfig()
+      const out = await submitMergeRequest(exec0(ctx), found, cfg, desc)
+      if (out.skipped) return { submitted: false, skipped: true, failed: out.failed, reason: out.reason, desc }
+      return { submitted: true, draft: out.draft, mrIid: out.mrIid, webUrl: out.webUrl, state: out.state, desc }
+    },
+    writeTool,
+  ),
 ]
 
 /** Host exec bridge shared by the real write/rework/review paths. */
@@ -330,7 +372,7 @@ const stages = [
         // Reworkable rejection: collect reviewer + human MR feedback, run the writer again.
         const rw = value(
           await ctx.tools.execute(
-            { name: 'openmirror_rework', args: { task: state.data.task.id, reviews: [reviewA, reviewB], mrIid: state.data.mrIid } },
+            { name: 'openmirror_rework', args: { task: state.data.task.id, reviews: [reviewA, reviewB], mrIid: state.data.submit?.mrIid ?? state.data.mrIid } },
             signal,
           ),
         )
@@ -360,32 +402,36 @@ const stages = [
     confirm: (state) =>
       isScheduled(state) || state.data.gate?.decision !== 'proceed'
         ? undefined
-        : 'Both reviewers passed. Merge ' + state.data.task?.id + ' into master-main now?',
+        : 'Both reviewers passed. Submit ' + state.data.task?.id + ' as a Draft MR for review now?',
     async run(ctx, state, signal) {
       if (state.data.gate?.decision !== 'proceed') {
         return { merge: null, note: 'gate rejected; not merging' }
       }
       if (!isScheduled(state)) {
-        // Interactive: confirm() above gated it. Proceed only if the human approved.
         return { merge: null, note: 'awaiting human approval (interactive gate)' }
       }
-      const mrIid = state.data.mrIid ?? 5201
-      // Merge-readiness check: a Draft MR cannot merge — clear pipeline-owned
-      // blockers (draft) and report the rest (conflicts, ci) as blockers.
-      const ready = value(
-        await ctx.tools.execute({ name: 'openmirror_mr_ready', args: { task: state.data.task.id, mrIid } }, signal),
+      // The account cannot merge — push the branch + open a Draft MR and hand it
+      // to the reviewer (the liujinyang approve/merge flow). Jira closes only
+      // after the reviewer merges, so this stage does NOT close the ticket.
+      const out = value(
+        await ctx.tools.execute(
+          {
+            name: 'openmirror_submit',
+            args: {
+              task: state.data.task.id,
+              write: state.data.write,
+              reviewA: state.data.reviewA,
+              reviewB: state.data.reviewB,
+              gate: state.data.gate,
+            },
+          },
+          signal,
+        ),
       )
-      if (!ready.ready) {
-        return { merge: null, mrReady: ready, note: 'MR not merge-ready: ' + ready.blockers.join(', ') }
+      if (!out.submitted) {
+        return { merge: null, submit: out, note: 'MR submit failed: ' + (out.reason ?? 'not submitted') }
       }
-      const receipt = value(
-        await ctx.tools.execute({ name: 'openmirror_merge', args: { task: state.data.task.id, mrIid } }, signal),
-      )
-      // Jira close-out: merged -> resolve -> close the ticket so the loop books the task done.
-      const jira = value(
-        await ctx.tools.execute({ name: 'openmirror_jira_close', args: { task: state.data.task.id } }, signal),
-      )
-      return { merge: receipt, mrReady: ready, jira }
+      return { merge: { submitted: true, draft: out.draft }, submit: out, mrIid: out.mrIid, note: 'Draft MR opened; awaiting reviewer approve/merge' }
     },
   },
   {

@@ -414,6 +414,70 @@ export function mrNoteToFeedback(note) {
 }
 
 /**
+ * Submit the worktree branch as a GitLab Merge Request: push the branch, open a
+ * Draft MR carrying the pipeline evidence (dual-review verdicts, gate, checks),
+ * and return the live mrIid. The pipeline does NOT merge — the account can't —
+ * it opens the MR and asks the reviewer to approve/merge (the liujinyang flow).
+ */
+export function buildMrDescription({ task, write, reviewA, reviewB, gate }) {
+  const yes = (v) => (v ? 'pass' : '—')
+  const fmt = (r) => (r ? `${r.verdict === 'pass' ? 'pass' : '打回'}, risk=${r.risk}` : '—')
+  return [
+    `Jira: [${task.ticket ?? task.id}](https://jira.myhexin.com/browse/${task.ticket ?? task.id})`,
+    '',
+    '> 流水线试点 MR：openmirror 7×24 agent 流水线端到端产出（发现任务 → worktree 改码 → 双审查 → 门禁 → 提交）。',
+    '',
+    '## 变更内容',
+    '',
+    task.title,
+    '',
+    `Diff 仅限本任务范围（${write?.files?.length ?? 0} 个文件，${write?.diffLines ?? 0} 行）。`,
+    '',
+    '## Test / Benchmark',
+    '',
+    ...(write?.checks?.length ? write.checks.map((c) => `- ${c}`) : ['- 未跑构建/测试：无代码路径受影响。']),
+    '',
+    '## 流水线证据（双审查 + 门禁）',
+    '',
+    '| Stage | 结果 |',
+    '|---|---|',
+    `| discover | agentSafe=${task.agentSafe}，source=${task.source} |`,
+    `| write | headless 会话产出 commit \`${(write?.commitSha ?? '').slice(0, 10)}\` |`,
+    `| review-a (只读) | ${fmt(reviewA)} |`,
+    `| review-b (只读) | ${fmt(reviewB)} |`,
+    `| gate | ${gate?.decision ?? '—'}（${gate?.reason ?? ''}） |`,
+    '| merge | 挂起等待人工评审（试点阶段不自动合） |',
+    '',
+    'Agent: Codex, Model: gpt-6.1-sol',
+  ].join('\n')
+}
+
+/** Push the worktree branch and open a Draft MR. Returns { mrIid, webUrl } or { skipped, reason }. */
+export async function submitMergeRequest(exec, task, cfg, desc) {
+  const api = cfg.gitlab?.api ?? 'glab'
+  const project = cfg.gitlab?.projectId ?? '1382'
+  const wt = worktreePath(cfg, task.branch)
+  // push the branch (branch was committed by runRealWrite / runRealRework).
+  const push = await exec(['git', '-C', wt, 'push', '-u', 'origin', task.branch])
+  if (push.code !== 0) return { skipped: true, failed: true, reason: 'git push failed: ' + (push.stderr || push.stdout).slice(0, 160) }
+  const payload = JSON.stringify({
+    source_branch: task.branch,
+    target_branch: cfg.repo.defaultBranch,
+    title: `Draft: ${task.ticket ?? task.id} ${task.title}`.slice(0, 255),
+    description: desc,
+    remove_source_branch: true,
+  })
+  const res = await exec([api, 'api', '--method', 'POST', `projects/${project}/merge_requests`, '--input', '-', '-H', 'Content-Type: application/json'], { stdin: payload })
+  if (res.code !== 0) return { skipped: true, failed: true, reason: 'create MR failed: ' + (res.stderr || res.stdout).slice(0, 160) }
+  try {
+    const mr = JSON.parse(res.stdout)
+    return { mrIid: mr.iid, webUrl: mr.web_url, state: mr.state, draft: mr.draft }
+  } catch {
+    return { skipped: true, failed: true, reason: 'create MR response was not JSON' }
+  }
+}
+
+/**
  * Check an MR's merge-readiness blockers via the GitLab API and clear the ones
  * the pipeline owns. Returns { ready, blockers[] } — 'draft' is cleared by a
  * mark-ready call; 'conflicts'/'ci' are reported for the caller to act on.
@@ -447,6 +511,40 @@ export async function ensureMrReady(exec, task, mrIid) {
     }
   }
   return { ready: blockers.length === 0, blockers, mr: { iid: mr.iid, state: mr.state, draft: mr.draft, hasConflicts: mr.has_conflicts } }
+}
+
+/**
+ * Discover candidate pipeline tasks from Jira: open B2CBASE issues labelled
+ * agent-safe (or the configured label), as a same-shape task list the gate and
+ * tools consume. Falls back to the fixture catalog when Jira is unavailable.
+ */
+export async function discoverJiraTasks(exec, cookie) {
+  const cfg = loadConfig()
+  const base = cfg.jira?.base ?? 'http://jira.myhexin.com'
+  const label = cfg.jira?.taskLabel ?? 'agent-safe'
+  const jql = encodeURIComponent(`project = B2CBASE AND labels = ${label} AND status = 开放 ORDER BY created ASC`)
+  const res = await exec([
+    'curl', '-s', '--max-time', '12', '-H', `Cookie: ${cookie ?? ''}`,
+    `${base}/rest/api/2/search?jql=${jql}&fields=summary,status,labels,issuetype,description&maxResults=20`,
+  ])
+  if (res.code !== 0) return { tasks: [], skipped: true, reason: 'jira search failed' }
+  try {
+    const d = JSON.parse(res.stdout)
+    const tasks = (d.issues ?? []).map((i) => ({
+      id: i.key,
+      ticket: i.key,
+      title: i.fields?.summary ?? '',
+      source: 'jira',
+      branch: `pipe/${i.key}-${(i.fields?.summary ?? 'task').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}`,
+      agentSafe: (i.fields?.labels ?? []).includes(label),
+      diffLines: 0,
+      description: i.fields?.description ?? '',
+      jira: { issuetype: i.fields?.issuetype?.name, status: i.fields?.status?.name },
+    }))
+    return { tasks, total: d.total ?? tasks.length }
+  } catch {
+    return { tasks: [], skipped: true, reason: 'jira search response was not JSON' }
+  }
 }
 
 /**
