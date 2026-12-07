@@ -71,16 +71,20 @@ export function buildWritePrompt(cfg, task) {
  */
 export function buildWriteCommands(cfg, task) {
   const wt = worktreePath(cfg, task.branch)
+  const base = cfg.repo.defaultBranch
   return {
     worktree: wt,
-    worktreeAdd: ['git', '-C', cfg.repo.root, 'worktree', 'add', '-b', task.branch, wt, cfg.repo.defaultBranch],
+    // Sync the base first: the local defaultBranch ref can be days stale — a
+    // worktree cut from it lands behind origin and the MR opens with conflicts.
+    fetch: ['git', '-C', cfg.repo.root, 'fetch', 'origin', base],
+    worktreeAdd: ['git', '-C', cfg.repo.root, 'worktree', 'add', '-b', task.branch, wt, `origin/${base}`],
     status: ['git', '-C', wt, 'status', '--porcelain'],
     add: ['git', '-C', wt, 'add', '-A'],
     commit: ['git', '-C', wt, 'commit', '-m', `B2CBASE-${task.ticket} ${task.title}\n\n${attributionTrailer(cfg)}`],
     logBody: ['git', '-C', wt, 'log', '-1', '--format=%B'],
     amend: (message) => ['git', '-C', wt, 'commit', '--amend', '-m', message],
     head: ['git', '-C', wt, 'rev-parse', 'HEAD'],
-    diff: ['git', '-C', wt, 'diff', '--numstat', cfg.repo.defaultBranch],
+    diff: ['git', '-C', wt, 'diff', '--numstat', `origin/${base}`],
     checks: (cfg.checks ?? []).map((c) => ({ name: c.argv0 ?? (Array.isArray(c) ? c[0] : String(c)), argv: c.argv ?? c })),
   }
 }
@@ -191,6 +195,10 @@ export function buildWriteReceipt({ commitSha, branch, files, diffLines, checks,
  */
 export async function runRealWrite(exec, task, cfg) {
   const cmds = buildWriteCommands(cfg, task)
+  const fetch = await exec(cmds.fetch)
+  if (fetch.code !== 0) {
+    return { skipped: true, failed: true, reason: 'git fetch failed: ' + (fetch.stderr || fetch.stdout).slice(0, 160) }
+  }
   const add = await exec(cmds.worktreeAdd)
   if (add.code !== 0 && !/[Aa]lready|[Ee]xists/.test(add.stdout + add.stderr)) {
     throw new Error('git worktree add failed: ' + (add.stderr || add.stdout))
@@ -356,7 +364,7 @@ export function parseReviewVerdict(text) {
  */
 export async function runRealReview(exec, task, cfg, slot) {
   const wt = worktreePath(cfg, task.branch)
-  const diff = await exec(['git', '-C', wt, 'diff', cfg.repo.defaultBranch])
+  const diff = await exec(['git', '-C', wt, 'diff', `origin/${cfg.repo.defaultBranch}`])
   if (diff.code !== 0) {
     return { slot, skipped: true, failed: true, reason: 'git diff failed: ' + (diff.stderr || diff.stdout) }
   }
