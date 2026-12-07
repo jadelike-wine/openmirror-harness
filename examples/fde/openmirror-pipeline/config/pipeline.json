@@ -32,5 +32,14 @@
     { "argv0": "guards", "argv": ["pnpm", "run", "test:guards"] },
     { "argv0": "affected-tests", "argv": ["pnpm", "exec", "vitest", "run", "<affected>", "--maxWorkers=1"] }
   ],
+  "gitlab": {
+    "api": "glab",
+    "projectId": "1382"
+  },
+  "jira": {
+    "base": "http://jira.myhexin.com",
+    "cookieEnv": "JIRA_BUGFIX_COOKIE",
+    "transitions": { "resolve": "5", "close": "701", "resolutionName": "完成" }
+  },
   "promptTemplate": null
 }

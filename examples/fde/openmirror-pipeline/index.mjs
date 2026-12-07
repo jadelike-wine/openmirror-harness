@@ -18,6 +18,7 @@ import {
   fetchMrFeedback,
   buildReworkBrief,
   ensureMrReady,
+  closeJiraIssue,
 } from './sessions.mjs'
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/tasks.json', import.meta.url)))
@@ -223,6 +224,18 @@ const tools = [
     },
     readOnlyTool,
   ),
+  tool(
+    'openmirror_jira_close',
+    'Walk the Jira issue through resolve -> close after the MR merges. Reads live workflow transitions; ids and resolution live in cfg.jira.',
+    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }) }),
+    async ({ task }, ctx) => {
+      const found = byId(task)
+      if (!found) throw new Error('Unknown task id: ' + task)
+      if (resolveMode() !== 'real') return { closed: true, steps: [{ target: '已解决', action: 'fixture' }, { target: '已关闭', action: 'fixture' }] }
+      return closeJiraIssue(exec0(ctx), found.ticket ?? found.id)
+    },
+    writeTool,
+  ),
 ]
 
 /** Host exec bridge shared by the real write/rework/review paths. */
@@ -368,7 +381,11 @@ const stages = [
       const receipt = value(
         await ctx.tools.execute({ name: 'openmirror_merge', args: { task: state.data.task.id, mrIid } }, signal),
       )
-      return { merge: receipt, mrReady: ready }
+      // Jira close-out: merged -> resolve -> close the ticket so the loop books the task done.
+      const jira = value(
+        await ctx.tools.execute({ name: 'openmirror_jira_close', args: { task: state.data.task.id } }, signal),
+      )
+      return { merge: receipt, mrReady: ready, jira }
     },
   },
   {

@@ -66,9 +66,23 @@ so the reviewer cannot touch files; verified end-to-end — reviewer-a passed th
 e2e commit while reviewer-b rejected it, correctly exercising the conflict →
 fail-closed rule.
 
+Step 3 (done): the `gate` stage now runs a **rework loop** — a reviewer `reject`
+with actionable feedback (or human MR review notes via `fetchMrFeedback`)
+sends the task back to the writer; `runRealRework` reuses the worktree, prompts
+the writer with the combined `buildReworkBrief`, and re-runs both review slots
+before re-deciding the gate. The loop stops at `cfg` rework budget (3 rounds)
+or on a non-reworkable rejection (high-risk finding, missing evidence) and
+fails closed to a human. `merge` now also calls `openmirror_mr_ready` first:
+a **Draft MR is marked ready** (`PUT draft=false`) before merging, and other
+blockers (conflicts, not-open) are reported as gate blockers. After a merge,
+`openmirror_jira_close` walks the ticket through **resolve → close** via the
+live Jira workflow (`cfg.jira.transitions` ids `resolve: '5'`, `close: '701'`,
+resolution `完成`; cookie read from the env var named by `cfg.jira.cookieEnv`).
+
 Still to wire (later steps, same stage graph):
 
 - `openmirror_merge` → GitLab MR + a separate bot account's `/approve` + merge
+  (today it returns a receipt; the push/approve/merge API calls aren't wired)
 - `openmirror_discover` → GitLab issues / gate-debt ledger / failed CI (today it lists the
   deterministic catalog so tests stay reproducible)
 

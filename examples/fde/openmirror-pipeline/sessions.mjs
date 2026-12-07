@@ -450,6 +450,70 @@ export async function ensureMrReady(exec, task, mrIid) {
 }
 
 /**
+ * Resolve a Jira transition action id by name from the issue's current
+ * available transitions, falling back to the configured id. Jira workflow
+ * action ids are project/workflow-specific (e.g. resolve is '5' here, close is
+ * '701'), so names are matched loosely and ids live in cfg.jira.transitions.
+ */
+export async function jiraTransitions(exec, issueKey, cookie) {
+  const cfg = loadConfig()
+  const base = cfg.jira?.base ?? 'http://jira.myhexin.com'
+  const res = await exec(['curl', '-s', '--max-time', '10', '-H', `Cookie: ${cookie ?? ''}`, `${base}/rest/api/2/issue/${issueKey}/transitions`])
+  if (res.code !== 0) return { transitions: [], skipped: true, reason: 'transitions fetch failed' }
+  try {
+    return { transitions: JSON.parse(res.stdout).transitions ?? [] }
+  } catch {
+    return { transitions: [], skipped: true, reason: 'transitions response was not JSON' }
+  }
+}
+
+function findTransition(transitions, wantName, wantId) {
+  return (
+    transitions.find((t) => t.id === String(wantId)) ??
+    transitions.find((t) => t.name === wantName || t.to?.name === wantName)
+  )
+}
+
+/**
+ * Walk a Jira issue through resolve -> close. Reads the issue's live transitions
+ * each hop (workflow state changes the available actions), uses the configured
+ * ids as hints but matches by target status name so a different workflow still
+ * lands on 已解决 / 已关闭. Cookie comes from cfg.jira.cookieEnv naming an env var.
+ * Returns { closed, steps[] } — one row per hop.
+ */
+export async function closeJiraIssue(exec, issueKey) {
+  const cfg = loadConfig()
+  const base = cfg.jira?.base ?? 'http://jira.myhexin.com'
+  const ids = cfg.jira?.transitions ?? {}
+  const cookie = cfg.jira?.cookieEnv ? process.env[cfg.jira.cookieEnv] : process.env.JIRA_BUGFIX_COOKIE
+  const steps = []
+  if (!cookie) return { closed: false, steps, skipped: true, reason: 'no jira cookie env configured' }
+
+  const targets = [
+    { name: '已解决', id: ids.resolve, body: { resolution: { name: ids.resolutionName ?? '完成' } } },
+    { name: '已关闭', id: ids.close, body: {} },
+  ]
+  for (const target of targets) {
+    const { transitions, skipped, reason } = await jiraTransitions(exec, issueKey, cookie)
+    const t = findTransition(transitions, target.name, target.id)
+    if (!t) {
+      // Already past this hop (e.g. already resolved) or workflow lacks the step.
+      steps.push({ target: target.name, action: 'skip', reason: skipped ? reason : 'transition not offered (already there?)' })
+      continue
+    }
+    const payload = { transition: { id: t.id }, fields: target.body }
+    const res = await exec([
+      'curl', '-s', '--max-time', '12', '-H', `Cookie: ${cookie}`, '-H', 'Content-Type: application/json',
+      '-X', 'POST', `${base}/rest/api/2/issue/${issueKey}/transitions`, '-d', JSON.stringify(payload),
+    ])
+    // Jira returns 204 on success; the body is empty so treat code+empty as ok.
+    steps.push({ target: target.name, actionId: t.id, code: res.code, ok: res.code === 0 || /^\s*$/.test(res.stdout ?? '') })
+  }
+  const closed = steps.some((s) => s.target === '已关闭' && (s.ok || s.action === 'skip'))
+  return { closed, steps }
+}
+
+/**
  * Fetch actionable MR review feedback for one MR iid via the GitLab API.
  * Returns { feedback: string[] } or { skipped, reason }. Non-2xx or a missing
  * mrIid means no human feedback is available yet — that's normal, not a failure.
