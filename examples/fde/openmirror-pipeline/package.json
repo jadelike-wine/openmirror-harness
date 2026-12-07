@@ -1,0 +1,121 @@
+{
+  "name": "@agnes-fde/openmirror-pipeline",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24.10"
+  },
+  "exports": "./index.mjs",
+  "files": [
+    "*.mjs",
+    "config",
+    "fixtures",
+    "skills",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "real-model.bundle.json"
+  ],
+  "scripts": {
+    "build": "node --check index.mjs",
+    "test": "vitest run test/workflow.test.mjs --maxWorkers=1"
+  },
+  "dependencies": {
+    "@agnes/extension-api": "^5.0.0",
+    "@agnes/plugin-runtime": "0.0.0",
+    "@sinclair/typebox": "0.34.33",
+    "@agnes/protocol": "0.0.0"
+  },
+  "agnes": {
+    "plugins": [
+      {
+        "export": "main",
+        "apiRange": "^5.0.0",
+        "id": "ext:@agnes-fde/openmirror-pipeline/main",
+        "inject": [
+          "tools",
+          "providers",
+          "skills"
+        ],
+        "metadata": {
+          "displayName": "Openmirror pipeline",
+          "summary": "7x24 agent pipeline skeleton: discover agent-safe tasks, write, dual review, gate with circuit breakers, approve and merge.",
+          "description": "Staged workflow loop for the openmirror 7x24 pipeline: discover, write, review x2, gate, merge. Skeleton uses deterministic fixtures; scheduled-run input enables unattended auto-merge, interactive runs gate merge on human approval."
+        },
+        "capabilities": {
+          "model": true,
+          "filesystem": {
+            "read": [
+              "fixtures/*",
+              "skills/pipeline/SKILL.md"
+            ],
+            "write": [
+              "openmirror-pipeline-output/**"
+            ]
+          }
+        }
+      }
+    ],
+    "bundles": {
+      "openmirror-pipeline": {
+        "profile": {
+          "skills": [
+            "openmirror-pipeline"
+          ],
+          "providers": {
+            "loop": {
+              "version": "5.0.0",
+              "provider": "openmirror.pipeline"
+            },
+            "sandbox": {
+              "provider": "local"
+            }
+          }
+        },
+        "presets": {
+          "openmirror-pipeline": {
+            "name": "openmirror-pipeline",
+            "extends": "standard",
+            "providers": {
+              "tool-policy": {
+                "provider": "openmirror.pipeline"
+              }
+            }
+          }
+        },
+        "launch": {
+          "title": {
+            "en": "Openmirror pipeline",
+            "zh-CN": "openmirror 流水线"
+          },
+          "description": {
+            "en": "Run the pipeline skeleton: pick an agent-safe task, write, dual review, gate, then approve/merge with confirmation."
+          },
+          "preset": "openmirror-pipeline",
+          "prompt": {
+            "text": {
+              "en": "Run the openmirror pipeline for task=B2CBASE-DEMO-001 and stop before merging so I can approve."
+            },
+            "mode": "draft"
+          }
+        }
+      }
+    },
+    "metadata": {
+      "displayName": "Openmirror pipeline",
+      "summary": "7x24 agent pipeline skeleton: discover, write, dual review, gate, merge."
+    },
+    "provides": [
+      "bundle",
+      "loop",
+      "tool",
+      "skills"
+    ]
+  },
+  "devDependencies": {
+    "@agnes/host": "0.0.0",
+    "@agnes/resource-control-runtime": "0.0.0",
+    "vitest": "5.0.0"
+  }
+}

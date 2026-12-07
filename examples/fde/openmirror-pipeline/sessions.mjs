@@ -1,0 +1,531 @@
+// Real write-path helpers for the openmirror pipeline.
+//
+// Everything in this module is pure (no exec side effects) so the receipt
+// construction, headless JSONL parsing and git output parsing are unit-testable
+// with scripted inputs. index.mjs decides fixture vs real and performs the actual
+// execs; these helpers only build commands and receipts.
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const DEFAULT_CONFIG_URL = new URL('../config/pipeline.json', import.meta.url)
+
+/**
+ * Load the pipeline config (config/pipeline.json).
+ * OPENMIRROR_PIPELINE_CONFIG (a file:// URL or absolute path) overrides for tests.
+ */
+export function loadConfig() {
+  const override = process.env.OPENMIRROR_PIPELINE_CONFIG
+  const url = override ? new URL(override, import.meta.url) : DEFAULT_CONFIG_URL
+  return JSON.parse(readFileSync(url, 'utf8'))
+}
+
+/** 'fixture' (deterministic) or 'real' (headless sessions). Env-only, no fs: the real-mode
+ * orchestrator (daemon) sets OPENMIRROR_PIPELINE_MODE; tests run the fixture default. */
+export function resolveMode() {
+  const env = process.env.OPENMIRROR_PIPELINE_MODE
+  if (env === 'real' || env === 'fixture') return env
+  return 'fixture'
+}
+
+/** One worktree directory per task branch, under the repo root. */
+export function worktreePath(cfg, branch) {
+  return join(cfg.repo.root, cfg.repo.worktreesDir ?? '.openmirror-worktrees', branch.replace(/\//g, '_'))
+}
+
+/**
+ * Commit attribution trailer stamped on every pipeline commit. The writer
+ * session is told to sign with it, and runRealWrite re-stamps it after the
+ * commit so a session cannot sign with its own Agent/Model identity.
+ * Overridable per deployment via `config.attribution`.
+ */
+export function attributionTrailer(cfg) {
+  const a = cfg?.attribution ?? {}
+  return `Agent: ${a.agent ?? 'Codex'}, Model: ${a.model ?? 'gpt-6.1-sol'}`
+}
+
+const DEFAULT_PROMPT = [
+  'B2CBASE-{ticket}: {title}',
+  'Source: {source}. Base branch: {defaultBranch}.',
+  'Implement the change in this worktree. Run the configured checks ({checks}) until they pass.',
+  'Then commit with the message: B2CBASE-{ticket} {title}.',
+  'End the commit message with this trailer line, verbatim: {attribution}',
+].join('\n')
+
+/** Fixed writer-session prompt: the coding model does the work inside the worktree. */
+export function buildWritePrompt(cfg, task) {
+  const template = cfg.promptTemplate ?? DEFAULT_PROMPT
+  const checkNames = (cfg.checks ?? []).map((c) => c.argv?.[0] ?? (Array.isArray(c) ? c[0] : String(c)))
+  return template
+    .replaceAll('{ticket}', task.ticket)
+    .replaceAll('{title}', task.title)
+    .replaceAll('{source}', task.source)
+    .replaceAll('{defaultBranch}', cfg.repo.defaultBranch)
+    .replaceAll('{checks}', checkNames.join(', ') || 'none configured')
+    .replaceAll('{attribution}', attributionTrailer(cfg))
+}
+
+/**
+ * git argv lists for the real write path. No shell strings: every command is
+ * [binary, ...args] so the Host exec policy can see each binary explicitly.
+ */
+export function buildWriteCommands(cfg, task) {
+  const wt = worktreePath(cfg, task.branch)
+  return {
+    worktree: wt,
+    worktreeAdd: ['git', '-C', cfg.repo.root, 'worktree', 'add', '-b', task.branch, wt, cfg.repo.defaultBranch],
+    status: ['git', '-C', wt, 'status', '--porcelain'],
+    add: ['git', '-C', wt, 'add', '-A'],
+    commit: ['git', '-C', wt, 'commit', '-m', `B2CBASE-${task.ticket} ${task.title}\n\n${attributionTrailer(cfg)}`],
+    logBody: ['git', '-C', wt, 'log', '-1', '--format=%B'],
+    amend: (message) => ['git', '-C', wt, 'commit', '--amend', '-m', message],
+    head: ['git', '-C', wt, 'rev-parse', 'HEAD'],
+    diff: ['git', '-C', wt, 'diff', '--numstat', cfg.repo.defaultBranch],
+    checks: (cfg.checks ?? []).map((c) => ({ name: c.argv0 ?? (Array.isArray(c) ? c[0] : String(c)), argv: c.argv ?? c })),
+  }
+}
+
+/**
+ * Writer-session model route: env override first (a machine-local account route
+ * like `acct-.../agnes-3.0-flash` must not be committed), then the config slot.
+ * Empty means the profile default route — whatever Settings → Models selects.
+ */
+export function resolveWriterModel(cfg) {
+  return process.env.OPENMIRROR_WRITER_MODEL ?? cfg.sessions?.writer?.model ?? null
+}
+
+/** `agh` CLI entry: env override (a desktop install is not on PATH), then config. */
+export function resolveAgnesEntry(cfg) {
+  return process.env.OPENMIRROR_AGH_ENTRY ?? cfg.sessions?.agnesEntry ?? 'agh'
+}
+
+/**
+ * `agh -p` sub-args for the writer coding session, with the prompt embedded.
+ * `-p` (print mode) is the unattended headless entry that works without a
+ * composed bundle; `agh run --bundle` is reserved for a profile that has this
+ * plugin installed as a package. No `--permission` flag: `-p` rejects it, and
+ * unattended runs already refuse approvals. The model is never hardcoded —
+ * `resolveWriterModel` supplies ROUTE/MODEL or the flag is omitted entirely.
+ *
+ * WARNING for the exec side: `agh -p` blocks forever if stdin is an open pipe
+ * (it inherits the CLI's interactive stdin). The exec MUST run it with stdin
+ * ignored or closed (spawn `stdio: ['ignore','pipe','pipe']`, or `< /dev/null`).
+ */
+export function buildRunArgs(cfg, task) {
+  const s = cfg.sessions.writer
+  const args = ['-p', buildWritePrompt(cfg, task), '--new', '--mode', 'json', '--cwd', worktreePath(cfg, task.branch)]
+  const model = resolveWriterModel(cfg)
+  if (model) args.push('--model', 'primary=' + model)
+  if (s.maxTurns) args.push('--max-turns', String(s.maxTurns))
+  if (s.timeoutMs) args.push('--timeout', String(Math.ceil(s.timeoutMs / 1000)))
+  return args
+}
+
+/** Full writer-session argv: [node, agnesEntry, -p, prompt, ...flags]. */
+export function buildRunCommand(cfg, task) {
+  return [cfg.sessions.node ?? process.execPath, resolveAgnesEntry(cfg), ...buildRunArgs(cfg, task)]
+}
+
+/**
+ * Last result record of a headless run. Accepts either schema the CLI emits:
+ * a JSONL stream whose records carry `type: 'result'` (`agh run --json`,
+ * docs/guide/headless.md schema v1), or the single `agnes-cli-result/v1`
+ * object printed by `agh -p --mode json` (possibly after `agh:` notice lines).
+ */
+export function parseHeadlessResult(jsonlText) {
+  let last = null
+  for (const line of jsonlText.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    try {
+      const record = JSON.parse(trimmed)
+      if (record.type === 'result' || record.v === 'agnes-cli-result/v1') last = record
+    } catch {
+      // non-JSON lines (CLI notices) are not result records
+    }
+  }
+  if (!last) return { ok: false, reason: 'no-result-line', error: 'headless run produced no result record' }
+  return {
+    ok: last.reason === 'completed' && last.eventsComplete !== false,
+    reason: last.reason,
+    error: last.error?.code ?? last.error ?? undefined,
+    lastSeq: last.lastSeq,
+    text: last.text ?? undefined,
+  }
+}
+
+/** Changed paths from `git status --porcelain` (rename rows keep 'old -> new'). */
+export function changedFiles(statusOutput) {
+  const files = new Set()
+  for (const line of statusOutput.split('\n')) {
+    if (line.trim().length < 4) continue
+    files.add(line.slice(3))
+  }
+  return [...files]
+}
+
+/** Added + removed lines from a `git diff --numstat` body. */
+export function diffLineCount(numstatOutput) {
+  let total = 0
+  for (const line of numstatOutput.split('\n')) {
+    const match = /^(\d+)\t(\d+)\t/.exec(line)
+    if (match) total += Number(match[1]) + Number(match[2])
+  }
+  return total
+}
+
+/**
+ * Receipt shape shared by fixture and real modes — the stage graph, gate rules
+ * and merge tool all consume this exact shape:
+ *   { commitSha, branch, files, diffLines, checks: string[], status }
+ */
+export function buildWriteReceipt({ commitSha, branch, files, diffLines, checks, status }) {
+  return { commitSha, branch, files, diffLines, checks, status }
+}
+
+/**
+ * Real write path: worktree -> headless coding session -> commit -> checks ->
+ * receipt. Pure orchestration around one injectable exec side:
+ *   exec(argv)  policy-gated exec (git, checks, and the `agh run` coding session).
+ * Returns either a receipt (same shape as the fixture tool) or { skipped, reason }.
+ */
+export async function runRealWrite(exec, task, cfg) {
+  const cmds = buildWriteCommands(cfg, task)
+  const add = await exec(cmds.worktreeAdd)
+  if (add.code !== 0 && !/[Aa]lready|[Ee]xists/.test(add.stdout + add.stderr)) {
+    throw new Error('git worktree add failed: ' + (add.stderr || add.stdout))
+  }
+  const jsonl = (await exec(buildRunCommand(cfg, task))).stdout
+  const result = parseHeadlessResult(jsonl)
+  if (!result.ok) {
+    return { skipped: true, failed: true, reason: 'headless session did not complete: ' + result.reason, headless: result }
+  }
+  const status = await exec(cmds.status)
+  if (status.stdout.trim() === '') {
+    return { skipped: true, failed: false, reason: 'no changes in worktree after headless session', headless: result }
+  }
+  await exec(cmds.add)
+  const commit = await exec(cmds.commit)
+  if (commit.code !== 0) throw new Error('commit failed: ' + (commit.stderr || commit.stdout))
+  // Re-stamp the attribution trailer: the writer session may have signed the
+  // commit with its own Agent/Model identity — the pipeline's configured
+  // trailer is the convention (and covers commits the session made itself).
+  const log = await exec(cmds.logBody)
+  const trailer = attributionTrailer(cfg)
+  const msg = (log.stdout ?? '').trim()
+  const rest = msg
+    .split('\n')
+    .filter((l) => !/^\s*(Agent|Model)\s*:/.test(l))
+    .join('\n')
+    .trim()
+  if (!msg.endsWith(trailer) && rest) {
+    const amend = await exec(cmds.amend(rest + '\n\n' + trailer))
+    if (amend.code !== 0) throw new Error('commit amend failed: ' + (amend.stderr || amend.stdout))
+  }
+  const head = await exec(cmds.head)
+  const commitSha = head.stdout.trim() || 'unknown'
+  const checks = []
+  for (const check of cmds.checks) {
+    const run = await exec(check.argv)
+    checks.push({ name: check.name, code: run.code })
+  }
+  const numstat = await exec(cmds.diff)
+  return buildWriteReceipt({
+    commitSha,
+    branch: task.branch,
+    files: changedFiles(status.stdout),
+    diffLines: diffLineCount(numstat.stdout),
+    checks: checks.map((c) => (c.code === 0 ? c.name : c.name + ' (exit ' + c.code + ')')),
+    status: 'committed',
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Review path: two independent read-only `agh -p` sessions on distinct model
+// slots (reviewer-a / reviewer-b), fixed §4.4 output template, fail-closed
+// parsing per the plan's Appendix C.
+// ---------------------------------------------------------------------------
+
+export const REVIEW_SLOTS = ['reviewer-a', 'reviewer-b']
+
+/** Reviewer model route for one slot: `OPENMIRROR_REVIEWER_A_MODEL` /
+ *  `OPENMIRROR_REVIEWER_B_MODEL` env first, then `sessions.<slot>.model`. */
+export function resolveReviewerModel(cfg, slot) {
+  const envKey = 'OPENMIRROR_' + slot.toUpperCase().replaceAll('-', '_') + '_MODEL'
+  return process.env[envKey] ?? cfg.sessions?.[slot]?.model ?? null
+}
+
+const MAX_DIFF_CHARS = 64 * 1024
+
+/**
+ * Fixed reviewer prompt (plan §4.4). The diff is embedded so the verdict does
+ * not depend on the session successfully running git; it may still read files
+ * in the worktree cwd for context. Headings are machine-parsed verbatim.
+ */
+export function buildReviewPrompt(cfg, task, diffText) {
+  const diff = diffText?.trim() ? diffText.slice(0, MAX_DIFF_CHARS) : '(diff unavailable)'
+  return [
+    '你是代码审查器。审查下面这个分支改动。只读：不要创建、修改或删除任何文件。',
+    `【基线】${cfg.repo.defaultBranch}  【分支】${task.branch}`,
+    `【工单】B2CBASE-${task.ticket}  ${task.title}`,
+    `【改动】orchestrator 已算好的 diff（${cfg.repo.defaultBranch} → worktree HEAD）；可在只读前提下用 shell 读仓库文件获取更多上下文：`,
+    '',
+    diff,
+    '',
+    '输出固定结构（Markdown，必须逐节输出，标题一字不差）：',
+    '### 结论：通过 / 打回',
+    '### 风险：低 / 中 / 高',
+    '### 做了什么：逐条',
+    '### 问题：无 / 逐条（附文件:行号）',
+    '### 残余风险：未验证项逐条',
+    '### 验证：跑了哪些检查，结果',
+    '打回必须在「问题」里给出可执行修复指令。',
+  ].join('\n')
+}
+
+/**
+ * `agh -p` sub-args for one reviewer session. `sessions.<slot>.tools` (an
+ * allowlist, e.g. read/grep/find/ls/shell) narrows the session to read-ish
+ * tools — `edit`/`write` never appear, so the reviewer cannot change files
+ * through them. `shell` stays because reading the diff needs it; the prompt
+ * additionally forbids writes. True fs read-only is a Host policy concern.
+ */
+export function buildReviewArgs(cfg, task, slot, diffText) {
+  const s = cfg.sessions?.[slot] ?? {}
+  const args = ['-p', buildReviewPrompt(cfg, task, diffText), '--new', '--mode', 'json', '--cwd', worktreePath(cfg, task.branch)]
+  const model = resolveReviewerModel(cfg, slot)
+  if (model) args.push('--model', 'primary=' + model)
+  if (Array.isArray(s.tools) && s.tools.length > 0) args.push('--tools', s.tools.join(','))
+  if (s.maxTurns) args.push('--max-turns', String(s.maxTurns))
+  if (s.timeoutMs) args.push('--timeout', String(Math.ceil(s.timeoutMs / 1000)))
+  return args
+}
+
+/** Full reviewer-session argv: [node, agnesEntry, -p, prompt, ...flags]. */
+export function buildReviewCommand(cfg, task, slot, diffText) {
+  return [cfg.sessions.node ?? process.execPath, resolveAgnesEntry(cfg), ...buildReviewArgs(cfg, task, slot, diffText)]
+}
+
+/** Bullet lines of one `### <title>` section ('无' / empty -> []). */
+function sectionItems(text, title) {
+  const m = new RegExp(`^###\\s*${title}[：:]?[^\\n]*\\n([\\s\\S]*)`, 'm').exec(text)
+  if (!m) return []
+  const body = m[1].split(/^###/m)[0] // cut at the next heading
+  const lines = body.split('\n').map((l) => l.trim()).filter(Boolean)
+  // '无' — on the heading line or as the first body line — means "none";
+  // anything after it is commentary, not items
+  const headingTail = (m[0].split('\n')[0] ?? '').replace(/^###\s*\S+[：:]\s*/, '').trim()
+  if (/^无[.。]?$/.test(headingTail)) return []
+  if (lines.length > 0 && /^无[.。]?$/.test(lines[0])) return []
+  return lines
+    .map((l) => l.replace(/^(?:[-*•]|\d+[.、)])\s*/, '').trim())
+    .filter((l) => l && l !== '无' && !/^无[.。]?$/.test(l))
+}
+
+/**
+ * Parse the §4.4 review template into the gate-consumed verdict shape.
+ * Fail-closed per Appendix C: 结论 not '通过' → reject; a reject without any
+ * actionable 问题 item → `valid: false` (the reviewer's round is invalid).
+ */
+export function parseReviewVerdict(text) {
+  const t = text ?? ''
+  const verdictM = /^###\s*结论[：:]\s*([^\n]*)/m.exec(t)
+  const riskM = /^###\s*风险[：:]\s*([^\n]*)/m.exec(t)
+  const conclusion = (verdictM?.[1] ?? '').trim()
+  const riskText = (riskM?.[1] ?? '').trim()
+  const verdict = /通过/.test(conclusion) ? 'pass' : 'reject'
+  const risk = /高/.test(riskText) ? 'high' : /中/.test(riskText) ? 'medium' : 'low'
+  const issues = sectionItems(t, '问题')
+  const residual = sectionItems(t, '残余风险')
+  const valid = verdictM !== null && (verdict === 'pass' || issues.length > 0)
+  return {
+    verdict,
+    risk,
+    issues,
+    fixes: issues, // §4.4 requires reject items to be actionable instructions
+    residual,
+    valid,
+    raw: t,
+  }
+}
+
+/**
+ * Real review path for one slot: compute the worktree diff -> run a read-only
+ * `agh -p` session -> parse the §4.4 verdict. Same injectable exec as the write
+ * path. Returns { slot, ...verdict } or { slot, skipped, reason }.
+ */
+export async function runRealReview(exec, task, cfg, slot) {
+  const wt = worktreePath(cfg, task.branch)
+  const diff = await exec(['git', '-C', wt, 'diff', cfg.repo.defaultBranch])
+  if (diff.code !== 0) {
+    return { slot, skipped: true, failed: true, reason: 'git diff failed: ' + (diff.stderr || diff.stdout) }
+  }
+  const out = await exec(buildReviewCommand(cfg, task, slot, diff.stdout))
+  const result = parseHeadlessResult(out.stdout)
+  if (!result.ok) {
+    return { slot, skipped: true, failed: true, reason: 'review session did not complete: ' + result.reason, headless: result }
+  }
+  const parsed = parseReviewVerdict(result.text)
+  return { slot, ...parsed, headless: { lastSeq: result.lastSeq } }
+}
+
+// ---------------------------------------------------------------------------
+// Rework loop (plan §8): a gate reject sends the task back to the writer with
+// actionable feedback. Sources are the reviewer verdicts (always present) and
+// human MR review notes (real mode, via GitLab API). Circuit breaker: a task
+// stops reworking after cfg.rework.maxRounds rejected rounds.
+// ---------------------------------------------------------------------------
+
+/** Feedback text appended to the writer prompt on a rework round. */
+export function buildReworkBrief({ reviews = [], mrNotes = [], gate }) {
+  const lines = ['上一轮审查打回，修复后重新提交。反馈如下：']
+  for (const r of reviews) {
+    if (!r) continue
+    const who = r.slot ?? 'reviewer'
+    for (const it of r.issues ?? []) lines.push(`- [${who}] ${it}`)
+    for (const fx of r.fixes ?? []) if (!(r.issues ?? []).includes(fx)) lines.push(`- [${who}] ${fx}`)
+  }
+  for (const n of mrNotes) lines.push(`- [MR 评审] ${n}`)
+  if (gate?.reason) lines.push(`- [门禁] ${gate.reason}`)
+  lines.push('', '修复要求：逐条解决上面的反馈；仍只改本任务范围内的文件；跑配置的 checks 通过后重新 commit。')
+  return lines.join('\n')
+}
+
+/** Writer prompt for a rework round: original brief + the feedback brief. */
+export function buildReworkPrompt(cfg, task, brief) {
+  return buildWritePrompt(cfg, task) + '\n\n' + brief
+}
+
+/**
+ * Normalize a GitLab MR note body into one actionable feedback line, or null
+ * when the note carries no request. Skips system notes and approves/lgtm noise.
+ */
+export function mrNoteToFeedback(note) {
+  if (!note || note.system) return null
+  const body = (note.body ?? '').trim()
+  if (!body) return null
+  const first = body.split('\n').find((l) => l.trim())
+  const actionable = /阻塞|失败|修复|修复后|重新推送|re-?push|fail|fix|must|should|需要|请|建议|P[0-3]|error|lint|fmt|typecheck|test/i
+  if (!actionable.test(body)) return null
+  const author = note.author?.username ?? note.author?.name ?? 'reviewer'
+  const head = (first ?? '').slice(0, 200)
+  const more = body.split('\n').length > 1 ? ' …' : ''
+  return `${author}: ${head}${more}`
+}
+
+/**
+ * Check an MR's merge-readiness blockers via the GitLab API and clear the ones
+ * the pipeline owns. Returns { ready, blockers[] } — 'draft' is cleared by a
+ * mark-ready call; 'conflicts'/'ci' are reported for the caller to act on.
+ */
+export async function ensureMrReady(exec, task, mrIid) {
+  if (!mrIid) return { ready: false, blockers: ['no-mr'], skipped: true, reason: 'no mr iid' }
+  const cfg = loadConfig()
+  const api = cfg.gitlab?.api ?? 'glab'
+  const project = cfg.gitlab?.projectId ?? '1382'
+  const res = await exec([api, 'api', `projects/${project}/merge_requests/${mrIid}`])
+  if (res.code !== 0) return { ready: false, blockers: ['api-error'], skipped: true, reason: (res.stderr || res.stdout).slice(0, 120) }
+  let mr
+  try {
+    mr = JSON.parse(res.stdout)
+  } catch {
+    return { ready: false, blockers: ['bad-response'], skipped: true }
+  }
+  const blockers = []
+  if (mr.draft) blockers.push('draft')
+  if (mr.has_conflicts) blockers.push('conflicts')
+  if (mr.state !== 'opened') blockers.push('not-open:' + mr.state)
+  // Pipeline-owned blocker: a Draft MR cannot merge. Clear it via draft=false,
+  // then re-check. glab api sends fields as form params on PUT.
+  if (mr.draft) {
+    const readyRes = await exec([
+      api, 'api', '--method', 'PUT', `projects/${project}/merge_requests/${mrIid}`,
+      '-f', 'draft=false',
+    ])
+    if (readyRes.code === 0) {
+      blockers.splice(blockers.indexOf('draft'), 1)
+    }
+  }
+  return { ready: blockers.length === 0, blockers, mr: { iid: mr.iid, state: mr.state, draft: mr.draft, hasConflicts: mr.has_conflicts } }
+}
+
+/**
+ * Fetch actionable MR review feedback for one MR iid via the GitLab API.
+ * Returns { feedback: string[] } or { skipped, reason }. Non-2xx or a missing
+ * mrIid means no human feedback is available yet — that's normal, not a failure.
+ */
+export async function fetchMrFeedback(exec, task, mrIid) {
+  if (!mrIid) return { feedback: [] }
+  const cfg = loadConfig()
+  const api = cfg.gitlab?.api ?? 'glab'
+  const project = cfg.gitlab?.projectId ?? '1382'
+  const res = await exec([api, 'api', `projects/${project}/merge_requests/${mrIid}/notes?per_page=100&sort=desc`])
+  if (res.code !== 0) {
+    return { feedback: [], skipped: true, reason: 'mr notes fetch failed: ' + (res.stderr || res.stdout).slice(0, 120) }
+  }
+  let notes = []
+  try {
+    notes = JSON.parse(res.stdout || '[]')
+  } catch {
+    return { feedback: [], skipped: true, reason: 'mr notes response was not JSON' }
+  }
+  const feedback = notes.map(mrNoteToFeedback).filter(Boolean)
+  return { feedback, count: notes.length }
+}
+
+/**
+ * Real rework path: like runRealWrite but the writer session is prompted with
+ * the rework brief (reviewer + MR feedback). Reuses the same worktree, so no
+ * worktreeAdd — the branch already exists.
+ */
+export async function runRealRework(exec, task, cfg, brief) {
+  const cmds = buildWriteCommands(cfg, task)
+  const prompt = buildReworkPrompt(cfg, task, brief)
+  const run = await exec([
+    cfg.sessions.node ?? process.execPath,
+    resolveAgnesEntry(cfg),
+    '-p',
+    prompt,
+    '--new',
+    '--mode',
+    'json',
+    '--cwd',
+    cmds.worktree,
+    ...(resolveWriterModel(cfg) ? ['--model', 'primary=' + resolveWriterModel(cfg)] : []),
+    ...(cfg.sessions.writer?.maxTurns ? ['--max-turns', String(cfg.sessions.writer.maxTurns)] : []),
+    ...(cfg.sessions.writer?.timeoutMs ? ['--timeout', String(Math.ceil(cfg.sessions.writer.timeoutMs / 1000))] : []),
+  ])
+  const result = parseHeadlessResult(run.stdout)
+  if (!result.ok) {
+    return { skipped: true, failed: true, reason: 'rework session did not complete: ' + result.reason, headless: result }
+  }
+  const status = await exec(cmds.status)
+  if (status.stdout.trim() === '') {
+    return { skipped: true, failed: false, reason: 'rework produced no changes', headless: result }
+  }
+  await exec(cmds.add)
+  const commit = await exec(cmds.commit)
+  if (commit.code !== 0) throw new Error('rework commit failed: ' + (commit.stderr || commit.stdout))
+  const log = await exec(cmds.logBody)
+  const trailer = attributionTrailer(cfg)
+  const msg = (log.stdout ?? '').trim()
+  const rest = msg.split('\n').filter((l) => !/^\s*(Agent|Model)\s*:/.test(l)).join('\n').trim()
+  if (!msg.endsWith(trailer) && rest) {
+    await exec(cmds.amend(rest + '\n\n' + trailer))
+  }
+  const head = await exec(cmds.head)
+  const checks = []
+  for (const check of cmds.checks) {
+    const r = await exec(check.argv)
+    checks.push({ name: check.name, code: r.code })
+  }
+  const numstat = await exec(cmds.diff)
+  return buildWriteReceipt({
+    commitSha: head.stdout.trim() || 'unknown',
+    branch: task.branch,
+    files: changedFiles(status.stdout),
+    diffLines: diffLineCount(numstat.stdout),
+    checks: checks.map((c) => (c.code === 0 ? c.name : c.name + ' (exit ' + c.code + ')')),
+    status: 'reworked',
+  })
+}

@@ -1,0 +1,36 @@
+{
+  "mode": "fixture",
+  "repo": {
+    "root": "auto",
+    "worktreesDir": ".openmirror-worktrees",
+    "defaultBranch": "master-main"
+  },
+  "sessions": {
+    "node": null,
+    "agnesEntry": "agh",
+    "writer": {
+      "bundle": "@agnes-fde/openmirror-pipeline#openmirror-pipeline",
+      "model": null,
+      "maxTurns": 200,
+      "timeoutMs": 1800000
+    },
+    "reviewer-a": {
+      "model": null,
+      "maxTurns": 80,
+      "timeoutMs": 900000,
+      "tools": ["read", "grep", "find", "ls", "shell", "tool_search", "tool_describe", "compact"]
+    },
+    "reviewer-b": {
+      "model": null,
+      "maxTurns": 80,
+      "timeoutMs": 900000,
+      "tools": ["read", "grep", "find", "ls", "shell", "tool_search", "tool_describe", "compact"]
+    }
+  },
+  "checks": [
+    { "argv0": "typecheck", "argv": ["pnpm", "typecheck"] },
+    { "argv0": "guards", "argv": ["pnpm", "run", "test:guards"] },
+    { "argv0": "affected-tests", "argv": ["pnpm", "exec", "vitest", "run", "<affected>", "--maxWorkers=1"] }
+  ],
+  "promptTemplate": null
+}

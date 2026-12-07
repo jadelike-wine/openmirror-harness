@@ -1,0 +1,22 @@
+{
+  "extends": ["@agnes-fde/openmirror-pipeline#openmirror-pipeline"],
+  "presets": {
+    "openmirror-pipeline": {
+      "name": "openmirror-pipeline",
+      "extends": "standard",
+      "model": {
+        "route": {
+          "primary": {
+            "route": "customer",
+            "model": "customer-model"
+          }
+        }
+      },
+      "providers": {
+        "tool-policy": {
+          "provider": "openmirror.pipeline"
+        }
+      }
+    }
+  }
+}

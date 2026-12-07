@@ -83,3 +83,4 @@ packages/package-manager/bundled-plugins/superagent/*.tmp/
 
 # Cloud image tooling is maintained in the private CNB cloud plugin repository.
 /tools/cloud-image/
+.gitlab-data/
