@@ -17,7 +17,17 @@ const DEFAULT_CONFIG_URL = new URL('./config/pipeline.json', import.meta.url)
 export function loadConfig() {
   const override = process.env.OPENMIRROR_PIPELINE_CONFIG
   const url = override ? new URL(override, import.meta.url) : DEFAULT_CONFIG_URL
-  return JSON.parse(readFileSync(url, 'utf8'))
+  const cfg = JSON.parse(readFileSync(url, 'utf8'))
+  // `repo.root: "auto"` means "the checkout this run was launched from"; a desktop
+  // profile starts in its workspace, a repository run starts in the checkout.
+  const root = process.env.OPENMIRROR_REPO_ROOT ?? cfg.repo?.root
+  cfg.repo = { ...cfg.repo, root: !root || root === 'auto' ? process.cwd() : root }
+  return cfg
+}
+
+/** The git remote the pipeline fetches, cuts worktrees from and pushes to. */
+export function resolveRemote(cfg) {
+  return cfg.repo?.remote ?? 'origin'
 }
 
 /** 'fixture' (deterministic) or 'real' (headless sessions). Env-only, no fs: the real-mode
@@ -72,19 +82,20 @@ export function buildWritePrompt(cfg, task) {
 export function buildWriteCommands(cfg, task) {
   const wt = worktreePath(cfg, task.branch)
   const base = cfg.repo.defaultBranch
+  const remote = resolveRemote(cfg)
   return {
     worktree: wt,
     // Sync the base first: the local defaultBranch ref can be days stale — a
     // worktree cut from it lands behind origin and the MR opens with conflicts.
-    fetch: ['git', '-C', cfg.repo.root, 'fetch', 'origin', base],
-    worktreeAdd: ['git', '-C', cfg.repo.root, 'worktree', 'add', '-b', task.branch, wt, `origin/${base}`],
+    fetch: ['git', '-C', cfg.repo.root, 'fetch', remote, base],
+    worktreeAdd: ['git', '-C', cfg.repo.root, 'worktree', 'add', '-b', task.branch, wt, `${remote}/${base}`],
     status: ['git', '-C', wt, 'status', '--porcelain'],
     add: ['git', '-C', wt, 'add', '-A'],
     commit: ['git', '-C', wt, 'commit', '-m', `B2CBASE-${task.ticket} ${task.title}\n\n${attributionTrailer(cfg)}`],
     logBody: ['git', '-C', wt, 'log', '-1', '--format=%B'],
     amend: (message) => ['git', '-C', wt, 'commit', '--amend', '-m', message],
     head: ['git', '-C', wt, 'rev-parse', 'HEAD'],
-    diff: ['git', '-C', wt, 'diff', '--numstat', `origin/${base}`],
+    diff: ['git', '-C', wt, 'diff', '--numstat', `${remote}/${base}`],
     checks: (cfg.checks ?? []).map((c) => ({ name: c.argv0 ?? (Array.isArray(c) ? c[0] : String(c)), argv: c.argv ?? c })),
   }
 }
@@ -364,7 +375,7 @@ export function parseReviewVerdict(text) {
  */
 export async function runRealReview(exec, task, cfg, slot) {
   const wt = worktreePath(cfg, task.branch)
-  const diff = await exec(['git', '-C', wt, 'diff', `origin/${cfg.repo.defaultBranch}`])
+  const diff = await exec(['git', '-C', wt, 'diff', `${resolveRemote(cfg)}/${cfg.repo.defaultBranch}`])
   if (diff.code !== 0) {
     return { slot, skipped: true, failed: true, reason: 'git diff failed: ' + (diff.stderr || diff.stdout) }
   }
@@ -466,7 +477,7 @@ export async function submitMergeRequest(exec, task, cfg, desc) {
   const project = cfg.gitlab?.projectId ?? '1382'
   const wt = worktreePath(cfg, task.branch)
   // push the branch (branch was committed by runRealWrite / runRealRework).
-  const push = await exec(['git', '-C', wt, 'push', '-u', 'origin', task.branch])
+  const push = await exec(['git', '-C', wt, 'push', '-u', resolveRemote(cfg), task.branch])
   if (push.code !== 0) return { skipped: true, failed: true, reason: 'git push failed: ' + (push.stderr || push.stdout).slice(0, 160) }
   const payload = JSON.stringify({
     source_branch: task.branch,
@@ -538,6 +549,10 @@ export async function discoverJiraTasks(exec, cookie) {
   if (res.code !== 0) return { tasks: [], skipped: true, reason: 'jira search failed' }
   try {
     const d = JSON.parse(res.stdout)
+    // A rejected request parses as JSON too: without this an expired cookie reads
+    // as "no agent-safe task", and the run reports an unknown id instead of a 401.
+    if (Array.isArray(d.errorMessages) && d.errorMessages.length)
+      return { tasks: [], skipped: true, reason: 'jira rejected the search: ' + d.errorMessages.join('; ') }
     const tasks = (d.issues ?? []).map((i) => ({
       id: i.key,
       ticket: i.key,

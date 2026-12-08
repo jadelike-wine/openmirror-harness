@@ -3,6 +3,7 @@ import { test } from 'vitest'
 import { decideGate, main, resolveTask } from '../index.mjs'
 import {
   buildRunCommand,
+  buildWriteCommands,
   buildReviewCommand,
   parseHeadlessResult,
   parseReviewVerdict,
@@ -158,6 +159,23 @@ test('loadConfig reads the shipped config from the package root', () => {
   const shipped = loadConfig()
   assert.equal(shipped.repo.defaultBranch, 'master-main')
   assert.ok(Array.isArray(shipped.checks) && shipped.checks.length > 0)
+  // `repo.root: "auto"` means the checkout the run was launched from
+  assert.equal(shipped.repo.root, process.cwd())
+  process.env.OPENMIRROR_REPO_ROOT = '/tmp/om'
+  try {
+    assert.equal(loadConfig().repo.root, '/tmp/om')
+  } finally {
+    delete process.env.OPENMIRROR_REPO_ROOT
+  }
+})
+
+test('buildWriteCommands uses the configured remote, not a hardcoded origin', () => {
+  const gitlab = buildWriteCommands({ ...cfg, repo: { ...cfg.repo, remote: 'gitlab' } }, task)
+  assert.deepEqual(gitlab.fetch, ['git', '-C', '/tmp/om', 'fetch', 'gitlab', 'master-main'])
+  assert.equal(gitlab.worktreeAdd.at(-1), 'gitlab/master-main')
+  assert.equal(gitlab.diff.at(-1), 'gitlab/master-main')
+  // a plain checkout keeps origin
+  assert.deepEqual(buildWriteCommands(cfg, task).fetch.slice(3), ['fetch', 'origin', 'master-main'])
 })
 
 // --- real write path: pure logic, scripted exec, no native agh binary -------

@@ -87,3 +87,6 @@ packages/package-manager/bundled-plugins/superagent/*.tmp/
 
 # openmirror pipeline run artifacts (the driver writes into the launch cwd)
 openmirror-pipeline-output/
+
+# Local agent workspace data (not project source)
+.workbuddy-ai/
