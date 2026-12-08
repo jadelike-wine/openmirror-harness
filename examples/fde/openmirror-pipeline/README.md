@@ -125,6 +125,38 @@ agh --new --agent @agnes-fde/openmirror-pipeline --openmirror-pipeline \
     -p "[openmirror-scheduled] Run the openmirror pipeline for task=B2CBASE-DEMO-001."
 ```
 
+### Run it from the repository (no `agh plugins add`)
+
+`agh plugins add` / `agh package inspect` can fail with `E_PACKAGE_STATE` for *every* source
+package, the bundled examples included. That is the instance's package subsystem, not this
+plugin, so `run-pipeline.mjs` drives the loop without the installer:
+
+```sh
+node --import tsx examples/fde/openmirror-pipeline/run-pipeline.mjs \
+    --task B2CBASE-DEMO-001 --scheduled
+```
+
+The driver mounts `main`, gives it a real exec port and steps the workflow to idle: every stage,
+gate rule and rework round is the plugin's own. `resolve-externals.mjs` supplies the modules the
+Host normally provides — delete it once the package installs into a profile again, and the same
+loop runs scheduled by the daemon.
+
+| flag | meaning |
+| --- | --- |
+| `--task <id>` | task id; a Jira key in real mode |
+| `--scheduled` | unattended: submit the Draft MR (default is interactive) |
+| `--interactive` | stop at the merge confirmation |
+| `--real` / `--fixture` | `OPENMIRROR_PIPELINE_MODE` (default `fixture`) |
+| `--yes` | approve tool-policy `ask` decisions (an unattended run approves them itself) |
+| `--json` | print the run record instead of a summary |
+
+Exit codes: `0` gate passed and the Draft MR is open, `1` refused or unfinished, `2` parked on
+the human approval. A run writes `openmirror-pipeline-output/<run>/<n>-report.md` plus `run.json`
+under the launch directory.
+
+Real mode also needs `OPENMIRROR_AGH_ENTRY` (a desktop install is not on PATH), a Jira cookie in
+`JIRA_BUGFIX_COOKIE`, `glab` auth, and `repo.root` pointing at a checkout with `origin/<defaultBranch>`.
+
 ## Tests
 
 From the repo root:

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { decideGate, main } from '../index.mjs'
+import { decideGate, main, resolveTask } from '../index.mjs'
 import {
   buildRunCommand,
   buildReviewCommand,
@@ -8,6 +8,7 @@ import {
   parseReviewVerdict,
   changedFiles,
   diffLineCount,
+  loadConfig,
   runRealWrite,
   runRealReview,
   buildReworkBrief,
@@ -133,6 +134,30 @@ test('a non agent-safe task is rejected at the gate', async () => {
   assert.equal(data.gate.decision, 'reject')
   assert.equal(data.gate.breaker?.kind, 'not-agent-safe')
   assert.equal(data.merge, null)
+})
+
+// --- task resolution: fixture row first, then a task discovered on Jira ------
+
+test('resolveTask falls back to the task the discover stage resolved', () => {
+  // fixture rows stay authoritative, so the deterministic tests keep their task
+  assert.equal(resolveTask('B2CBASE-DEMO-001', { id: 'B2CBASE-DEMO-001', branch: 'ignored' }).write.commitSha, 'a1b2c3d')
+  // real mode discovers on Jira: that task has no fixture row
+  const live = { id: 'B2CBASE-LIVE-9', title: 'live', branch: 'pipe/B2CBASE-LIVE-9', source: 'jira', agentSafe: true, diffLines: 4 }
+  const resolved = resolveTask('B2CBASE-LIVE-9', live)
+  assert.equal(resolved.branch, 'pipe/B2CBASE-LIVE-9')
+  assert.equal(resolved.ticket, 'B2CBASE-LIVE-9')
+  assert.equal(resolved.agentSafe, true)
+  // a task object for another id is never a substitute, and neither is a missing one
+  assert.throws(() => resolveTask('B2CBASE-LIVE-9', { ...live, id: 'other' }), /Unknown task id/)
+  assert.throws(() => resolveTask('B2CBASE-LIVE-9'), /Unknown task id/)
+  // a discovered task that is not agent-safe keeps the flag the gate reads
+  assert.equal(resolveTask('B2CBASE-LIVE-9', { ...live, agentSafe: false }).agentSafe, false)
+})
+
+test('loadConfig reads the shipped config from the package root', () => {
+  const shipped = loadConfig()
+  assert.equal(shipped.repo.defaultBranch, 'master-main')
+  assert.ok(Array.isArray(shipped.checks) && shipped.checks.length > 0)
 })
 
 // --- real write path: pure logic, scripted exec, no native agh binary -------

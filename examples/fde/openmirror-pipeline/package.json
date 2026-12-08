@@ -53,7 +53,14 @@
             "write": [
               "openmirror-pipeline-output/**"
             ]
-          }
+          },
+          "exec": [
+            "node",
+            "git",
+            "pnpm",
+            "glab",
+            "curl"
+          ]
         }
       }
     ],

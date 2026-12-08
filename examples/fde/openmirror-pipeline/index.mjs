@@ -67,6 +67,19 @@ export function decideGate({ task, write, reviewA, reviewB, reworkRounds = 0 }) 
 
 const byId = (id) => fixtures.tasks.find((t) => t.id === id)
 
+/**
+ * Fixture catalog first (deterministic tests), then the task object the discover
+ * stage already resolved. Real mode discovers tasks on Jira, so a live task has
+ * no fixture row — without this every later tool would refuse it as unknown.
+ */
+export function resolveTask(id, taskRef) {
+  const found = byId(id)
+  if (found) return found
+  if (taskRef?.id === id && taskRef.branch)
+    return { ...taskRef, ticket: taskRef.ticket ?? id, agentSafe: taskRef.agentSafe !== false }
+  throw new Error('Unknown task id: ' + id)
+}
+
 const tools = [
   tool(
     'openmirror_discover',
@@ -74,6 +87,7 @@ const tools = [
     Type.Object({ task: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })), readOnly: Type.Optional(Type.Boolean()) }),
     async ({ task }, ctx) => {
       const list = fixtures.tasks.map((t) => ({ id: t.id, title: t.title, source: t.source, agentSafe: t.agentSafe, diffLines: t.diffLines }))
+      let jiraNote = ''
       if (resolveMode() === 'real') {
         // Real discovery: Jira open agent-safe tasks. Fixture entries stay merged
         // in so a manually-seeded task id still resolves.
@@ -87,11 +101,13 @@ const tools = [
           if (!hit) throw new Error('Unknown task id: ' + task)
           return { task: { id: hit.id, title: hit.title, branch: hit.branch, ticket: hit.ticket ?? hit.id, source: hit.source, agentSafe: hit.agentSafe, diffLines: hit.diffLines }, candidates: merged, selected: hit.id, live: live.tasks.length }
         }
-        // Jira unreachable: fall back to fixture, still runnable.
+        // Jira unreachable: fall back to fixture, still runnable — but say why an
+        // id that only exists on Jira cannot resolve.
+        jiraNote = ' (Jira discovery unavailable: ' + (live.reason ?? 'skipped') + ')'
       }
       if (!task) return { task: null, candidates: list, selected: 'none (list only)' }
       const found = byId(task)
-      if (!found) throw new Error('Unknown task id: ' + task)
+      if (!found) throw new Error('Unknown task id: ' + task + jiraNote)
       return { task: { id: found.id, title: found.title, branch: found.branch, ticket: found.ticket, source: found.source, agentSafe: found.agentSafe, diffLines: found.diffLines }, candidates: list, selected: found.id }
     },
     readOnlyTool,
@@ -99,10 +115,9 @@ const tools = [
   tool(
     'openmirror_write',
     'Produce a write receipt: deterministic fixture, or a real headless Agnes coding session in a worktree when mode=real.',
-    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }) }),
-    async ({ task }, ctx) => {
-      const found = byId(task)
-      if (!found) throw new Error('Unknown task id: ' + task)
+    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }), taskRef: Type.Optional(Type.Any()) }),
+    async ({ task, taskRef }, ctx) => {
+      const found = resolveTask(task, taskRef)
       if (resolveMode() !== 'real') {
         if (!found.write) return { skipped: true, reason: found.note ?? 'task has no write fixture' }
         return {
@@ -118,7 +133,7 @@ const tools = [
       const cfg = loadConfig()
       const exec =
         ctx.exec !== undefined
-          ? (argv) => ctx.exec(argv).then((out) => ({ code: out.code ?? 0, stdout: out.stdout ?? '', stderr: out.stderr ?? '' }))
+          ? (argv, options) => ctx.exec(argv, options).then((out) => ({ code: out.code ?? 0, stdout: out.stdout ?? '', stderr: out.stderr ?? '' }))
           : () =>
               Promise.reject(
                 new Error(
@@ -134,11 +149,11 @@ const tools = [
     'Return a structured review verdict for one reviewer slot: deterministic fixture, or a real read-only headless review session when mode=real.',
     Type.Object({
       task: Type.String({ minLength: 1, maxLength: 64 }),
+      taskRef: Type.Optional(Type.Any()),
       slot: Type.Union([Type.Literal('reviewer-a'), Type.Literal('reviewer-b')]),
     }),
-    async ({ task, slot }, ctx) => {
-      const found = byId(task)
-      if (!found) throw new Error('Unknown task id: ' + task)
+    async ({ task, taskRef, slot }, ctx) => {
+      const found = resolveTask(task, taskRef)
       if (resolveMode() !== 'real') {
         const verdict = found?.reviews?.[slot]
         if (!verdict) throw new Error('No review fixture for ' + slot + ' on ' + task)
@@ -148,7 +163,7 @@ const tools = [
       const cfg = loadConfig()
       const exec =
         ctx.exec !== undefined
-          ? (argv) => ctx.exec(argv).then((out) => ({ code: out.code ?? 0, stdout: out.stdout ?? '', stderr: out.stderr ?? '' }))
+          ? (argv, options) => ctx.exec(argv, options).then((out) => ({ code: out.code ?? 0, stdout: out.stdout ?? '', stderr: out.stderr ?? '' }))
           : () =>
               Promise.reject(
                 new Error(
@@ -178,13 +193,14 @@ const tools = [
     'Compute the gate decision and circuit-breaker state from write receipt and both review verdicts.',
     Type.Object({
       task: Type.String({ minLength: 1, maxLength: 64 }),
+      taskRef: Type.Optional(Type.Any()),
       write: Type.Object({ commitSha: Type.String(), files: Type.Array(Type.String()), checks: Type.Array(Type.String()), diffLines: Type.Optional(Type.Number()), status: Type.Optional(Type.String()) }),
       reviewA: Type.Object({ verdict: Type.String(), risk: Type.String(), issues: Type.Array(Type.String()), fixes: Type.Array(Type.String()) }),
       reviewB: Type.Object({ verdict: Type.String(), risk: Type.String(), issues: Type.Array(Type.String()), fixes: Type.Array(Type.String()) }),
       reworkRounds: Type.Optional(Type.Integer()),
     }),
-    ({ task, write, reviewA, reviewB, reworkRounds }) => {
-      const gate = decideGate({ task: byId(task), write, reviewA, reviewB, reworkRounds })
+    ({ task, taskRef, write, reviewA, reviewB, reworkRounds }) => {
+      const gate = decideGate({ task: resolveTask(task, taskRef), write, reviewA, reviewB, reworkRounds })
       return { gate }
     },
     readOnlyTool,
@@ -192,9 +208,9 @@ const tools = [
   tool(
     'openmirror_merge',
     'Record the merge receipt (stands in for MR + bot /approve + merge via GitLab API).',
-    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }), mrIid: Type.Integer() }),
-    ({ task, mrIid }) => {
-      const found = byId(task)
+    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }), mrIid: Type.Integer(), taskRef: Type.Optional(Type.Any()) }),
+    ({ task, taskRef, mrIid }) => {
+      const found = resolveTask(task, taskRef)
       return {
         merged: true,
         mrIid,
@@ -210,12 +226,12 @@ const tools = [
     'Send a rejected task back to the writer with reviewer + human MR feedback; produces a reworked commit receipt.',
     Type.Object({
       task: Type.String({ minLength: 1, maxLength: 64 }),
+      taskRef: Type.Optional(Type.Any()),
       reviews: Type.Optional(Type.Array(Type.Any())),
       mrIid: Type.Optional(Type.Integer()),
     }),
-    async ({ task, reviews = [], mrIid }, ctx) => {
-      const found = byId(task)
-      if (!found) throw new Error('Unknown task id: ' + task)
+    async ({ task, taskRef, reviews = [], mrIid }, ctx) => {
+      const found = resolveTask(task, taskRef)
       // Human feedback: MR review notes (real mode only; fixture has no live MR).
       const mr = resolveMode() === 'real' ? await fetchMrFeedback(exec0(ctx), found, mrIid) : { feedback: [] }
       const brief = buildReworkBrief({ reviews, mrNotes: mr.feedback ?? [], gate: null })
@@ -233,10 +249,9 @@ const tools = [
   tool(
     'openmirror_mr_ready',
     'Check MR merge-readiness blockers and clear pipeline-owned ones (draft state). Reports blockers for the gate.',
-    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }), mrIid: Type.Integer() }),
-    async ({ task, mrIid }, ctx) => {
-      const found = byId(task)
-      if (!found) throw new Error('Unknown task id: ' + task)
+    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }), mrIid: Type.Integer(), taskRef: Type.Optional(Type.Any()) }),
+    async ({ task, taskRef, mrIid }, ctx) => {
+      const found = resolveTask(task, taskRef)
       if (resolveMode() !== 'real') return { ready: true, blockers: [], mr: { iid: mrIid, state: 'opened', draft: false } }
       return ensureMrReady(exec0(ctx), found, mrIid)
     },
@@ -245,10 +260,9 @@ const tools = [
   tool(
     'openmirror_jira_close',
     'Walk the Jira issue through resolve -> close after the MR merges. Reads live workflow transitions; ids and resolution live in cfg.jira.',
-    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }) }),
-    async ({ task }, ctx) => {
-      const found = byId(task)
-      if (!found) throw new Error('Unknown task id: ' + task)
+    Type.Object({ task: Type.String({ minLength: 1, maxLength: 64 }), taskRef: Type.Optional(Type.Any()) }),
+    async ({ task, taskRef }, ctx) => {
+      const found = resolveTask(task, taskRef)
       if (resolveMode() !== 'real') return { closed: true, steps: [{ target: '已解决', action: 'fixture' }, { target: '已关闭', action: 'fixture' }] }
       return closeJiraIssue(exec0(ctx), found.ticket ?? found.id)
     },
@@ -259,14 +273,14 @@ const tools = [
     'Push the worktree branch and open a Draft GitLab MR carrying the pipeline evidence; returns the live mrIid. The account cannot merge — the MR is left for the reviewer to approve and merge.',
     Type.Object({
       task: Type.String({ minLength: 1, maxLength: 64 }),
+      taskRef: Type.Optional(Type.Any()),
       write: Type.Optional(Type.Any()),
       reviewA: Type.Optional(Type.Any()),
       reviewB: Type.Optional(Type.Any()),
       gate: Type.Optional(Type.Any()),
     }),
-    async ({ task, write, reviewA, reviewB, gate }, ctx) => {
-      const found = byId(task)
-      if (!found) throw new Error('Unknown task id: ' + task)
+    async ({ task, taskRef, write, reviewA, reviewB, gate }, ctx) => {
+      const found = resolveTask(task, taskRef)
       const desc = buildMrDescription({ task: found, write, reviewA, reviewB, gate })
       if (resolveMode() !== 'real') {
         return { submitted: true, draft: true, mrIid: 5201, webUrl: 'fixture://mr/5201', desc }
@@ -283,7 +297,7 @@ const tools = [
 /** Host exec bridge shared by the real write/rework/review paths. */
 function exec0(ctx) {
   return ctx.exec !== undefined
-    ? (argv) => ctx.exec(argv).then((out) => ({ code: out.code ?? 0, stdout: out.stdout ?? '', stderr: out.stderr ?? '' }))
+    ? (argv, options) => ctx.exec(argv, options).then((out) => ({ code: out.code ?? 0, stdout: out.stdout ?? '', stderr: out.stderr ?? '' }))
     : () =>
         Promise.reject(
           new Error('openmirror real mode needs an exec-capable host (the host-side agh run, or a host profile with exec permission)'),
@@ -305,7 +319,7 @@ const stages = [
     async run(ctx, state, signal) {
       if (!state.data.task) return { write: null, note: 'no task selected; gate will reject' }
       const receipt = value(
-        await ctx.tools.execute({ name: 'openmirror_write', args: { task: state.data.task.id } }, signal),
+        await ctx.tools.execute({ name: 'openmirror_write', args: { task: state.data.task.id, taskRef: state.data.task } }, signal),
       )
       if (receipt.skipped) return { write: null, note: receipt.reason }
       return { write: receipt }
@@ -317,7 +331,7 @@ const stages = [
       if (!state.data.write) return { reviewA: null, note: 'no write receipt to review' }
       const v = value(
         await ctx.tools.execute(
-          { name: 'openmirror_review', args: { task: state.data.task.id, slot: 'reviewer-a' } },
+          { name: 'openmirror_review', args: { task: state.data.task.id, taskRef: state.data.task, slot: 'reviewer-a' } },
           signal,
         ),
       )
@@ -332,7 +346,7 @@ const stages = [
       if (!state.data.write) return { reviewB: null, note: 'no write receipt to review' }
       const v = value(
         await ctx.tools.execute(
-          { name: 'openmirror_review', args: { task: state.data.task.id, slot: 'reviewer-b' } },
+          { name: 'openmirror_review', args: { task: state.data.task.id, taskRef: state.data.task, slot: 'reviewer-b' } },
           signal,
         ),
       )
@@ -362,7 +376,7 @@ const stages = [
         }
         const out = value(
           await ctx.tools.execute(
-            { name: 'openmirror_gate', args: { task: state.data.task.id, write, reviewA, reviewB, reworkRounds: rounds } },
+            { name: 'openmirror_gate', args: { task: state.data.task.id, taskRef: state.data.task, write, reviewA, reviewB, reworkRounds: rounds } },
             signal,
           ),
         )
@@ -372,7 +386,7 @@ const stages = [
         // Reworkable rejection: collect reviewer + human MR feedback, run the writer again.
         const rw = value(
           await ctx.tools.execute(
-            { name: 'openmirror_rework', args: { task: state.data.task.id, reviews: [reviewA, reviewB], mrIid: state.data.submit?.mrIid ?? state.data.mrIid } },
+            { name: 'openmirror_rework', args: { task: state.data.task.id, taskRef: state.data.task, reviews: [reviewA, reviewB], mrIid: state.data.submit?.mrIid ?? state.data.mrIid } },
             signal,
           ),
         )
@@ -384,10 +398,10 @@ const stages = [
         // Re-review the reworked commit on both slots before re-deciding (sequential —
         // the tool executor doesn't guarantee concurrent receipts).
         const a = value(
-          await ctx.tools.execute({ name: 'openmirror_review', args: { task: state.data.task.id, slot: 'reviewer-a' } }, signal),
+          await ctx.tools.execute({ name: 'openmirror_review', args: { task: state.data.task.id, taskRef: state.data.task, slot: 'reviewer-a' } }, signal),
         )
         const b = value(
-          await ctx.tools.execute({ name: 'openmirror_review', args: { task: state.data.task.id, slot: 'reviewer-b' } }, signal),
+          await ctx.tools.execute({ name: 'openmirror_review', args: { task: state.data.task.id, taskRef: state.data.task, slot: 'reviewer-b' } }, signal),
         )
         reviewA = a?.verdict ?? null
         reviewB = b?.verdict ?? null
@@ -419,6 +433,7 @@ const stages = [
             name: 'openmirror_submit',
             args: {
               task: state.data.task.id,
+              taskRef: state.data.task,
               write: state.data.write,
               reviewA: state.data.reviewA,
               reviewB: state.data.reviewB,

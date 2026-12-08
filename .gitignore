@@ -84,3 +84,6 @@ packages/package-manager/bundled-plugins/superagent/*.tmp/
 # Cloud image tooling is maintained in the private CNB cloud plugin repository.
 /tools/cloud-image/
 .gitlab-data/
+
+# openmirror pipeline run artifacts (the driver writes into the launch cwd)
+openmirror-pipeline-output/

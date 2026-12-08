@@ -93,6 +93,36 @@ agh --new --agent @agnes-fde/openmirror-pipeline --openmirror-pipeline \
     -p "[openmirror-scheduled] Run the openmirror pipeline for task=B2CBASE-DEMO-001."
 ```
 
+### 直接从仓库跑（不依赖 `agh plugins add`）
+
+`agh plugins add` / `agh package inspect` 可能对**所有**源码包（含官方示例）都报
+`E_PACKAGE_STATE`。那是实例的包管理子系统问题，不是本插件的问题，所以 `run-pipeline.mjs`
+绕过安装器直接驱动 loop：
+
+```sh
+node --import tsx examples/fde/openmirror-pipeline/run-pipeline.mjs \
+    --task B2CBASE-DEMO-001 --scheduled
+```
+
+driver 只负责挂载 `main`、给它一个真实 exec 端口、把 workflow 跑到 idle：每个 stage、门禁规则、
+rework 轮次都还是插件自己的逻辑。`resolve-externals.mjs` 补上 Host 平时提供的模块——等包能装进
+profile 后删掉它，同一个 loop 就能由 daemon 定时跑。
+
+| 参数 | 含义 |
+| --- | --- |
+| `--task <id>` | 任务 id，real 模式下是 Jira key |
+| `--scheduled` | 无人值守：提交 Draft MR（默认交互） |
+| `--interactive` | 停在合并确认处 |
+| `--real` / `--fixture` | `OPENMIRROR_PIPELINE_MODE`（默认 `fixture`） |
+| `--yes` | 批准 tool-policy 的 `ask` 决策（无人值守运行自动批准） |
+| `--json` | 输出运行记录而非摘要 |
+
+退出码：`0` 门禁通过且 Draft MR 已开，`1` 被拒或未完成，`2` 停在人工确认。每次运行会在启动目录写
+`openmirror-pipeline-output/<run>/<n>-report.md` 与 `run.json`。
+
+real 模式还需要 `OPENMIRROR_AGH_ENTRY`（桌面安装不在 PATH 上）、`JIRA_BUGFIX_COOKIE` 里的 Jira
+cookie、`glab` 登录态，以及指向存在 `origin/<defaultBranch>` 的 checkout 的 `repo.root`。
+
 ## 测试
 
 仓库根目录：

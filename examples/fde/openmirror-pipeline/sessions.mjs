@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const DEFAULT_CONFIG_URL = new URL('../config/pipeline.json', import.meta.url)
+const DEFAULT_CONFIG_URL = new URL('./config/pipeline.json', import.meta.url)
 
 /**
  * Load the pipeline config (config/pipeline.json).
