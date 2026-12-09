@@ -1,0 +1,16 @@
+{
+  "client": {
+    "id": "pipeline-dashboard",
+    "entry": "./index.js",
+    "lifetime": "profile",
+    "styles": ["./style.css"],
+    "services": ["openmirror.demo.snapshot", "openmirror.demo.control"],
+    "homeEntries": [
+      {
+        "id": "pipeline-dashboard",
+        "placement": "primary",
+        "navigation": { "title": "OpenMirror 7×24", "icon": "plugin", "order": 20 }
+      }
+    ]
+  }
+}

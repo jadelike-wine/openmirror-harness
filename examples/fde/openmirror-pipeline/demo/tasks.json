@@ -1,0 +1,115 @@
+{
+  "tasks": [
+    {
+      "id": "B2CBASE-DEMO-001",
+      "title": "清理历史检查项 · 全部通过",
+      "source": "gate-debt-ledger",
+      "branch": "pipe/B2CBASE-DEMO-001",
+      "ticket": "B2CBASE-DEMO-001",
+      "agentSafe": true,
+      "diffLines": 120,
+      "write": {
+        "commitSha": "a1b2c3d",
+        "files": ["packages/om-effect/src/x.ts", "packages/om-effect/test/x.test.ts"],
+        "checks": ["typecheck:changed", "lint", "vitest affected"]
+      },
+      "reviews": {
+        "reviewer-a": {
+          "verdict": "pass",
+          "risk": "low",
+          "issues": [],
+          "fixes": []
+        },
+        "reviewer-b": {
+          "verdict": "pass",
+          "risk": "low",
+          "issues": [],
+          "fixes": []
+        }
+      },
+      "merge": {
+        "approver": "openmirror-pipeline-bot"
+      }
+    },
+    {
+      "id": "B2CBASE-DEMO-REJECT",
+      "title": "补充回归测试 · 审查拒绝",
+      "source": "issues",
+      "branch": "pipe/B2CBASE-DEMO-REJECT",
+      "ticket": "B2CBASE-DEMO-REJECT",
+      "agentSafe": true,
+      "diffLines": 40,
+      "write": {
+        "commitSha": "e5f6a7b",
+        "files": ["packages/om-effect/src/y.ts"],
+        "checks": ["typecheck:changed"]
+      },
+      "reviews": {
+        "reviewer-a": {
+          "verdict": "pass",
+          "risk": "low",
+          "issues": [],
+          "fixes": []
+        },
+        "reviewer-b": {
+          "verdict": "reject",
+          "risk": "medium",
+          "issues": ["Missing regression test for y.ts path"],
+          "fixes": ["Add y.test.ts covering the rejected branch"]
+        }
+      }
+    },
+    {
+      "id": "B2CBASE-DEMO-HIGH",
+      "title": "公共接口变更 · 高风险拦截",
+      "source": "gate-debt-ledger",
+      "branch": "pipe/B2CBASE-DEMO-HIGH",
+      "ticket": "B2CBASE-DEMO-HIGH",
+      "agentSafe": true,
+      "diffLines": 300,
+      "write": {
+        "commitSha": "c3d4e5f",
+        "files": ["packages/om-effect/src/z.ts"],
+        "checks": ["typecheck:changed"]
+      },
+      "reviews": {
+        "reviewer-a": {
+          "verdict": "pass",
+          "risk": "high",
+          "issues": ["Public API shape changes without a deprecation"],
+          "fixes": []
+        },
+        "reviewer-b": {
+          "verdict": "pass",
+          "risk": "low",
+          "issues": [],
+          "fixes": []
+        }
+      }
+    },
+    {
+      "id": "B2CBASE-DEMO-NOSAFE",
+      "title": "未标记安全的任务 · 人工处理",
+      "source": "issues",
+      "branch": "pipe/B2CBASE-DEMO-NOSAFE",
+      "ticket": "B2CBASE-DEMO-NOSAFE",
+      "agentSafe": false,
+      "diffLines": 50,
+      "note": "public API change; requires a human MR",
+      "reviews": {
+        "reviewer-a": {
+          "verdict": "pass",
+          "risk": "low",
+          "issues": [],
+          "fixes": []
+        },
+        "reviewer-b": {
+          "verdict": "pass",
+          "risk": "low",
+          "issues": [],
+          "fixes": []
+        }
+      }
+    }
+  ]
+}

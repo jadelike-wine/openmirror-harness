@@ -458,3 +458,287 @@ test('attribution trailer is fixed to the Codex/gpt-6.1-sol convention', () => {
   assert.equal(attributionTrailer({}), 'Agent: Codex, Model: gpt-6.1-sol')
   assert.equal(attributionTrailer({ attribution: { agent: 'X', model: 'Y' } }), 'Agent: X, Model: Y')
 })
+
+// Dashboard execution is intentionally isolated from sessions.mjs and all live connectors.
+import { createDemoRuntime } from '../demo/demo-runtime.mjs'
+
+function demoStore() {
+  const data = new Map()
+  return {
+    get: (key) => structuredClone(data.get(key)),
+    set: (key, value) => data.set(key, structuredClone(value)),
+    transaction: (work) => work(),
+  }
+}
+
+test('dashboard start/pause/resume persists progress and produces only a simulated receipt', () => {
+  const store = demoStore()
+  const runtime = createDemoRuntime({ store, assertCurrent() {} }, { automatic: false })
+  const taskId = 'B2CBASE-DEMO-001'
+  runtime.control({ action: 'start', taskId })
+  assert.throws(() => runtime.control({ action: 'start', taskId }), /active run/)
+  runtime.step()
+  runtime.control({ action: 'pause' })
+  const paused = runtime.snapshot()
+  runtime.step()
+  assert.deepEqual(runtime.snapshot(), paused)
+  runtime.close()
+  const restored = createDemoRuntime({ store, assertCurrent() {} }, { automatic: false })
+  assert.equal(restored.snapshot().runs[0].status, 'paused')
+  restored.control({ action: 'resume' })
+  for (let i = 0; i < 10; i++) restored.step()
+  const done = restored.snapshot().runs[0]
+  assert.equal(done.status, 'completed')
+  assert.equal(done.result.mode, 'demo')
+  assert.equal(done.result.externalOperations, 0)
+  assert.equal(done.result.gate.decision, 'proceed')
+  assert.equal(done.stages.filter((stage) => stage.status === 'completed').length, done.stages.length)
+  restored.close()
+})
+
+test('dashboard rejects live tasks and mode selectors, fails closed on unsafe fixtures and recovers running work as paused', () => {
+  const store = demoStore()
+  let runtime = createDemoRuntime({ store, assertCurrent() {} }, { automatic: false })
+  assert.throws(() => runtime.control({ action: 'start', taskId: 'B2CBASE-3758' }), /demo task/)
+  assert.throws(
+    () => runtime.control({ action: 'start', taskId: 'B2CBASE-DEMO-001', mode: 'real' }),
+    /control/,
+  )
+  runtime.control({ action: 'start', taskId: 'B2CBASE-DEMO-HIGH' })
+  runtime.step()
+  runtime.close()
+  runtime = createDemoRuntime({ store, assertCurrent() {} }, { automatic: false })
+  assert.equal(runtime.snapshot().runs[0].status, 'paused')
+  runtime.control({ action: 'resume' })
+  for (let i = 0; i < 10; i++) runtime.step()
+  assert.equal(runtime.snapshot().runs[0].status, 'blocked')
+  assert.equal(runtime.snapshot().runs[0].result.gate.decision, 'reject')
+  assert.equal(
+    runtime.snapshot().runs[0].stageIndex,
+    runtime.snapshot().runs[0].stages.filter((stage) => stage.status === 'completed').length,
+  )
+  assert.throws(() => runtime.control({ action: 'resume' }), /paused/)
+  for (const taskId of ['B2CBASE-DEMO-REJECT', 'B2CBASE-DEMO-NOSAFE']) {
+    runtime.control({ action: 'start', taskId })
+    for (let i = 0; i < 10; i++) runtime.step()
+    assert.equal(runtime.snapshot().runs[0].status, 'blocked')
+  }
+  for (let i = 0; i < 12; i++) {
+    runtime.control({ action: 'start', taskId: 'B2CBASE-DEMO-001' })
+    for (let j = 0; j < 10; j++) runtime.step()
+  }
+  assert.equal(runtime.snapshot().runs.length, 10)
+  runtime.close()
+  assert.throws(() => runtime.control({ action: 'start', taskId: 'B2CBASE-DEMO-001' }), /closed/)
+})
+
+import { vi } from 'vitest'
+import { demoServices } from '../demo/demo-services.mjs'
+import demoManifest from '../demo/package.json' with { type: 'json' }
+
+test('dashboard progresses without a client and stops on pause, revocation and unload without live capabilities', () => {
+  vi.useFakeTimers()
+  const signal = new AbortController()
+  const store = demoStore()
+  const runtime = createDemoRuntime({ store, signal: signal.signal, assertCurrent() {} }, { intervalMs: 100 })
+  try {
+    runtime.control({ action: 'start', taskId: 'B2CBASE-DEMO-001' })
+    vi.advanceTimersByTime(200)
+    assert.equal(runtime.snapshot().runs[0].stageIndex, 2)
+    runtime.control({ action: 'pause' })
+    const paused = runtime.snapshot()
+    vi.advanceTimersByTime(1000)
+    assert.deepEqual(runtime.snapshot(), paused)
+    runtime.control({ action: 'resume' })
+    vi.advanceTimersByTime(100)
+    assert.equal(runtime.snapshot().runs[0].stageIndex, 3)
+    signal.abort()
+    const saved = store.get('demo-dashboard-v1')
+    vi.advanceTimersByTime(1000)
+    assert.deepEqual(store.get('demo-dashboard-v1'), saved)
+    assert.throws(() => runtime.snapshot(), /closed/)
+    const caps = demoManifest.agnes.plugins[0].capabilities
+    for (const forbidden of ['exec', 'network', 'model', 'filesystem'])
+      assert.equal(caps[forbidden], undefined)
+    for (const service of demoServices)
+      assert.deepEqual(
+        caps.services.find((entry) => entry.name === service.name),
+        service,
+      )
+  } finally {
+    runtime.close()
+    vi.useRealTimers()
+  }
+})
+
+import { createSourceRuntime } from '../demo/sources/runtime.mjs'
+import { readTasks } from '../demo/sources/reader.mjs'
+
+test('real sources use only fixed GET reads, join actual Jira/MR/CI facts and never fabricate progress', async () => {
+  const calls = []
+  const request = async (source, path) => {
+    calls.push([source, path])
+    if (source === 'jira') return { issues: [{ key: 'B2CBASE-123', fields: { summary: 'openmirror-test', status: { name: '开发中' }, updated: '2026-12-08T01:00:00Z', assignee: { displayName: 'Synthetic' } } }], total: 1 }
+    if (path.includes('/merge_requests/')) return { head_pipeline: { status: 'running' } }
+    return [{ iid: 9, title: 'openmirror-B2CBASE-123 test', source_branch: 'pipe/B2CBASE-123', state: 'opened', draft: true, web_url: 'http://gitlab-outer.myhexin.com/10jqka/aigc/open-mirror-app/-/merge_requests/9' }]
+  }
+  const result = await readTasks(request, new AbortController().signal)
+  assert.equal(result.tasks[0].jiraStatus, '开发中')
+  assert.equal(result.tasks[0].mrs[0].pipelineStatus, 'running')
+  assert.equal(result.tasks[0].mrs[0].draft, true)
+  assert.equal(result.tasks[0].percent, undefined)
+  assert.ok(calls.every(([source, path]) => (source === 'jira' && path.startsWith('/search?')) || (source === 'gitlab' && path.startsWith('/projects/1382/merge_requests'))))
+})
+
+test('source auth keeps secrets out of snapshots, refuses unsupported commands, preserves an existing connection on failed replacement and cancels stale logins', async () => {
+  let done
+  let closed = 0
+  const secret = 'synthetic-only-test-token'
+  const runtime = createSourceRuntime({
+    request: async (_source, path, credential) => {
+      if (credential.value !== secret) throw Object.assign(new Error('never expose credential values'), { code: 'AUTH_REJECTED' })
+      if (path === '/user') return { username: 'synthetic' }
+      if (path === '/myself') return { displayName: 'synthetic' }
+      return []
+    },
+    login: async () => ({ cookie: () => new Promise((resolve) => { done = resolve }), close: async () => { closed++ } }),
+  })
+  await runtime.token('gitlab', secret)
+  assert.equal(runtime.status().find((source) => source.id === 'gitlab').status, 'connected')
+  await assert.rejects(runtime.token('gitlab', 'bad'), /AUTH_REJECTED/)
+  assert.equal(runtime.status().find((source) => source.id === 'gitlab').status, 'connected')
+  assert.ok(!JSON.stringify(runtime.status()).includes(secret))
+  await assert.rejects(runtime.auth({ source: 'gitlab', action: 'push' }), /INVALID_AUTH/)
+  await runtime.auth({ source: 'jira', action: 'login' })
+  const finish = runtime.auth({ source: 'jira', action: 'finish' })
+  await runtime.auth({ source: 'jira', action: 'cancel' })
+  done(secret)
+  await assert.rejects(finish, /CANCELLED/)
+  assert.equal(runtime.status().find((source) => source.id === 'jira').status, 'disconnected')
+  await runtime.close()
+  assert.ok(closed > 0)
+  assert.ok(!JSON.stringify(runtime.status()).includes(secret))
+})
+
+import { sourceRequest, sourceUrl } from '../demo/sources/reader.mjs'
+
+test('source transport refuses write paths and redirects, bounds reads and redacts reflected credentials', async () => {
+  for (const [source, path] of [['jira', '/issue/B2CBASE-1/transitions'], ['gitlab', '/projects/1382/merge_requests/1/merge'], ['gitlab', '/projects/1382/merge_requests/../variables']]) assert.throws(() => sourceUrl(source, path), /READ_ONLY_PATH_REFUSED/)
+  const token = 'synthetic-readonly-key'
+  const signal = new AbortController().signal
+  const value = await sourceRequest('gitlab', '/user', { kind: 'token', value: token }, signal, async (_url, options) => {
+    assert.equal(options.method, 'GET')
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.body, undefined)
+    return new Response(JSON.stringify({ username: 'test', echoed: token }), { status: 200 })
+  })
+  assert.equal(value.echoed, '[redacted]')
+  await assert.rejects(sourceRequest('gitlab', '/user', { value: token }, signal, async () => new Response(token, { status: 401 })), /AUTH_REJECTED/)
+})
+
+test('cancel during Jira session verification prevents late credentials from becoming connected', async () => {
+  let verify
+  let checking
+  const reached = new Promise((resolve) => { checking = resolve })
+  const runtime = createSourceRuntime({
+    request: async () => { checking(); return new Promise((resolve) => { verify = resolve }) },
+    login: async () => ({ cookie: async () => 'synthetic-jira-session', close: async () => {} }),
+  })
+  await runtime.auth({ source: 'jira', action: 'login' })
+  const finish = runtime.auth({ source: 'jira', action: 'finish' })
+  await reached
+  await runtime.auth({ source: 'jira', action: 'cancel' })
+  verify({ displayName: 'synthetic' })
+  await assert.rejects(finish, /CANCELLED/)
+  assert.equal(runtime.status()[0].status, 'disconnected')
+  await runtime.close()
+})
+
+test('cancelling a starting login waits for its owned browser cleanup before reporting completion', async () => {
+  let open
+  let cleanup
+  let stopped = false
+  const runtime = createSourceRuntime({ login: async (signal) => {
+    await new Promise((resolve) => { open = resolve })
+    assert.equal(signal.aborted, true)
+    return { cookie: async () => '', close: async () => { await new Promise((resolve) => { cleanup = resolve }); stopped = true } }
+  } })
+  const login = runtime.auth({ source: 'jira', action: 'login' })
+  const observed = assert.rejects(login, /CANCELLED/)
+  let cancelled = false
+  const cancel = runtime.auth({ source: 'jira', action: 'cancel' }).then(() => { cancelled = true })
+  open()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(cancelled, false)
+  assert.equal(stopped, false)
+  cleanup()
+  await Promise.all([observed, cancel])
+  assert.equal(stopped, true)
+  assert.equal(runtime.status()[0].status, 'disconnected')
+  await runtime.close()
+  const failed = createSourceRuntime({ login: async (signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(Object.assign(new Error('LOGIN_CLEANUP_UNCONFIRMED'), { code: 'LOGIN_CLEANUP_UNCONFIRMED' })), { once: true })
+  }) })
+  const starting = failed.auth({ source: 'jira', action: 'login' })
+  const rejected = assert.rejects(starting, /LOGIN_CLEANUP_UNCONFIRMED/)
+  await assert.rejects(failed.auth({ source: 'jira', action: 'cancel' }), /LOGIN_CLEANUP_UNCONFIRMED/)
+  await rejected
+})
+
+test('a verified credential is saved locally, survives a restart, and is dropped when it dies or the user disconnects', async () => {
+  const rows = new Map()
+  const store = {
+    get: (key) => rows.get(key),
+    set: (key, value) => rows.set(key, structuredClone(value)),
+    delete: (key) => rows.delete(key),
+    scan: () => ({ rows: [] }),
+    transaction: (work) => work(),
+  }
+  const secret = ['synthetic', 'persisted', 'token'].join('-')
+  const accepting = async (_source, path, credential) => {
+    if (credential.value !== secret) throw Object.assign(new Error('rejected'), { code: 'AUTH_REJECTED' })
+    return path === '/user' ? { username: 'synthetic' } : []
+  }
+  const first = createSourceRuntime({ store, request: accepting })
+  await first.token('gitlab', secret)
+  assert.equal(rows.get('credential:gitlab').value, secret)
+  assert.ok(!JSON.stringify(first.status()).includes(secret))
+  // Shutdown keeps the saved record; only disconnect or a rejected credential deletes it.
+  await first.close()
+  assert.equal(rows.get('credential:gitlab').value, secret)
+
+  const second = createSourceRuntime({ store, request: accepting })
+  const restored = second.status().find((source) => source.id === 'gitlab')
+  assert.equal(restored.status, 'connected')
+  assert.match(restored.detail, /恢复/)
+  const snapshot = await second.snapshot()
+  assert.deepEqual(snapshot.tasks, [])
+  assert.equal(second.status().find((source) => source.id === 'gitlab').status, 'connected')
+  await second.close()
+
+  const dead = createSourceRuntime({
+    store,
+    request: async () => {
+      throw Object.assign(new Error('rejected'), { code: 'AUTH_REJECTED' })
+    },
+  })
+  assert.equal(dead.status().find((source) => source.id === 'gitlab').status, 'connected')
+  const failed = await dead.snapshot()
+  assert.equal(dead.status().find((source) => source.id === 'gitlab').status, 'expired')
+  assert.equal(rows.has('credential:gitlab'), false)
+  assert.equal(failed.partial, true)
+  await dead.close()
+
+  const third = createSourceRuntime({ store, request: accepting })
+  await third.token('gitlab', secret)
+  await third.auth({ source: 'gitlab', action: 'disconnect' })
+  assert.equal(rows.has('credential:gitlab'), false)
+  await third.close()
+
+  // A hand-edited record is untrusted input: an unusable value restores nothing.
+  rows.set('credential:jira', { version: 1, source: 'jira', kind: 'token', value: 'has\nnewline' })
+  const tampered = createSourceRuntime({ store, request: accepting })
+  assert.equal(tampered.status().find((source) => source.id === 'jira').status, 'disconnected')
+  await tampered.close()
+})

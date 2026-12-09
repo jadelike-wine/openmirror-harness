@@ -1,0 +1,21 @@
+{
+  "client": {
+    "id": "pipeline-sources",
+    "entry": "./index.js",
+    "lifetime": "profile",
+    "styles": ["./style.css"],
+    "services": ["openmirror.sources.snapshot", "openmirror.sources.auth"],
+    "streams": ["openmirror.sources.credentials"],
+    "homeEntries": [
+      {
+        "id": "pipeline-sources",
+        "placement": "primary",
+        "navigation": {
+          "title": "真实任务（只读）",
+          "icon": "plugin",
+          "order": 19
+        }
+      }
+    ]
+  }
+}

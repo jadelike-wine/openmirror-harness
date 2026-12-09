@@ -1,0 +1,469 @@
+{
+  "name": "@openmirror/pipeline-demo",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "Apache-2.0",
+  "exports": "./demo-services.mjs",
+  "agnes": {
+    "plugins": [
+      {
+        "id": "ext:openmirror/demo",
+        "export": "demo",
+        "apiRange": "^5.5.0",
+        "runtime": "in-process",
+        "inject": [
+          "services",
+          "profileRuntime"
+        ],
+        "capabilities": {
+          "ui": true,
+          "store": true,
+          "services": [
+            {
+              "name": "openmirror.demo.snapshot",
+              "scope": "profile",
+              "kind": "query",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {
+                "type": "object"
+              },
+              "timeoutMs": 5000,
+              "maxResultBytes": 65536
+            },
+            {
+              "name": "openmirror.demo.control",
+              "scope": "profile",
+              "kind": "effect",
+              "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "start",
+                      "pause",
+                      "resume"
+                    ]
+                  },
+                  "taskId": {
+                    "enum": [
+                      "B2CBASE-DEMO-001",
+                      "B2CBASE-DEMO-REJECT",
+                      "B2CBASE-DEMO-HIGH",
+                      "B2CBASE-DEMO-NOSAFE"
+                    ]
+                  }
+                }
+              },
+              "outputSchema": {
+                "type": "object"
+              },
+              "timeoutMs": 5000,
+              "maxResultBytes": 65536,
+              "effectPolicy": {
+                "isDestructive": false,
+                "isOpenWorld": false,
+                "replay": "idempotent",
+                "requiresApproval": "never",
+                "approvalScopes": []
+              }
+            },
+            {
+              "scope": "profile",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "name": "openmirrordemo.status",
+              "kind": "query"
+            },
+            {
+              "scope": "profile",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "name": "openmirrordemo.configuration",
+              "kind": "query"
+            },
+            {
+              "scope": "profile",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "name": "openmirrordemo.check",
+              "kind": "query"
+            },
+            {
+              "scope": "profile",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "name": "openmirrordemo.retry",
+              "kind": "effect",
+              "effectPolicy": {
+                "isDestructive": true,
+                "isOpenWorld": true,
+                "replay": "never",
+                "requiresApproval": "always",
+                "approvalScopes": []
+              }
+            },
+            {
+              "scope": "profile",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "name": "openmirrordemo.reconcile",
+              "kind": "effect",
+              "effectPolicy": {
+                "isDestructive": true,
+                "isOpenWorld": true,
+                "replay": "never",
+                "requiresApproval": "always",
+                "approvalScopes": []
+              }
+            },
+            {
+              "scope": "profile",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "name": "openmirrordemo.configure",
+              "kind": "effect",
+              "effectPolicy": {
+                "isDestructive": true,
+                "isOpenWorld": true,
+                "replay": "never",
+                "requiresApproval": "always",
+                "approvalScopes": []
+              }
+            }
+          ],
+          "managedServices": [
+            {
+              "id": "openmirrordemo",
+              "scope": "profile",
+              "artifact": {
+                "kind": "in-process"
+              },
+              "listeners": [],
+              "requires": [],
+              "healthPath": "/health",
+              "apiVersion": "1.0.0",
+              "startupTimeoutMs": 5000,
+              "shutdownTimeoutMs": 5000
+            }
+          ]
+        },
+        "metadata": {
+          "displayName": "OpenMirror local demo",
+          "summary": "Local-only pipeline dashboard.",
+          "description": "Fixture execution with no external connectors."
+        }
+      },
+      {
+        "id": "ext:openmirror/sources",
+        "export": "sources",
+        "apiRange": "^5.5.0",
+        "runtime": "in-process",
+        "inject": [
+          "services",
+          "profileRuntime"
+        ],
+        "metadata": {
+          "displayName": "OpenMirror read-only sources",
+          "summary": "Human login and real Jira/GitLab task reads.",
+          "description": "Fixed-origin GET task reads, human-operated Jira browser login and locally saved credentials that survive a restart. No task execution or remote writes."
+        },
+        "capabilities": {
+          "ui": true,
+          "network": [
+            "jira.myhexin.com",
+            "gitlab-outer.myhexin.com"
+          ],
+          "exec": [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          ],
+          "services": [
+            {
+              "name": "openmirror.sources.snapshot",
+              "scope": "profile",
+              "kind": "query",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {
+                "type": "object"
+              },
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536
+            },
+            {
+              "name": "openmirror.sources.auth",
+              "scope": "profile",
+              "kind": "effect",
+              "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "source",
+                  "action"
+                ],
+                "properties": {
+                  "source": {
+                    "enum": [
+                      "jira",
+                      "gitlab"
+                    ]
+                  },
+                  "action": {
+                    "enum": [
+                      "token",
+                      "login",
+                      "finish",
+                      "cancel",
+                      "disconnect"
+                    ]
+                  }
+                }
+              },
+              "outputSchema": {
+                "type": "object"
+              },
+              "timeoutMs": 30000,
+              "maxResultBytes": 4096,
+              "controlLeaseMs": 30000,
+              "effectPolicy": {
+                "isDestructive": false,
+                "isOpenWorld": false,
+                "replay": "never",
+                "requiresApproval": "never",
+                "approvalScopes": []
+              }
+            },
+            {
+              "name": "openmirrorsources.status",
+              "scope": "profile",
+              "kind": "query",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536
+            },
+            {
+              "name": "openmirrorsources.configuration",
+              "scope": "profile",
+              "kind": "query",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536
+            },
+            {
+              "name": "openmirrorsources.check",
+              "scope": "profile",
+              "kind": "query",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536
+            },
+            {
+              "name": "openmirrorsources.retry",
+              "scope": "profile",
+              "kind": "effect",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "effectPolicy": {
+                "isDestructive": true,
+                "isOpenWorld": true,
+                "replay": "never",
+                "requiresApproval": "always",
+                "approvalScopes": []
+              }
+            },
+            {
+              "name": "openmirrorsources.reconcile",
+              "scope": "profile",
+              "kind": "effect",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "effectPolicy": {
+                "isDestructive": true,
+                "isOpenWorld": true,
+                "replay": "never",
+                "requiresApproval": "always",
+                "approvalScopes": []
+              }
+            },
+            {
+              "name": "openmirrorsources.configure",
+              "scope": "profile",
+              "kind": "effect",
+              "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "outputSchema": {},
+              "timeoutMs": 30000,
+              "maxResultBytes": 65536,
+              "effectPolicy": {
+                "isDestructive": true,
+                "isOpenWorld": true,
+                "replay": "never",
+                "requiresApproval": "always",
+                "approvalScopes": []
+              }
+            }
+          ],
+          "streams": [
+            {
+              "name": "openmirror.sources.credentials",
+              "scope": "profile",
+              "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "source"
+                ],
+                "properties": {
+                  "source": {
+                    "enum": [
+                      "jira",
+                      "gitlab"
+                    ]
+                  }
+                }
+              },
+              "directions": [
+                "inbound",
+                "outbound"
+              ],
+              "lane": "control",
+              "maxFrameBytes": 4096,
+              "maxBufferedBytes": 32768,
+              "maxBytesPerSecond": 32768,
+              "controlService": "openmirror.sources.auth"
+            }
+          ],
+          "managedServices": [
+            {
+              "id": "openmirrorsources",
+              "scope": "profile",
+              "artifact": {
+                "kind": "in-process"
+              },
+              "listeners": [],
+              "requires": [],
+              "healthPath": "/health",
+              "apiVersion": "1.0.0",
+              "startupTimeoutMs": 5000,
+              "shutdownTimeoutMs": 5000
+            }
+          ],
+          "store": true
+        }
+      }
+    ],
+    "clientDescriptors": [
+      {
+        "rowId": "ext:openmirror/demo",
+        "path": "./client/agnes.client.json"
+      },
+      {
+        "rowId": "ext:openmirror/sources",
+        "path": "./sources/client/agnes.client.json"
+      }
+    ],
+    "provides": [
+      "ui"
+    ],
+    "application": {
+      "id": "openmirror-demo",
+      "presentation": {
+        "navigation": {
+          "entries": [
+            "@openmirror/pipeline-demo#pipeline-sources",
+            "@openmirror/pipeline-demo#pipeline-dashboard"
+          ]
+        }
+      }
+    },
+    "metadata": {
+      "displayName": "Openmirror pipeline",
+      "summary": "Read-only real tasks and a separate local pipeline demo.",
+      "description": "Human login for Jira/GitLab read-only task visibility; local fixture execution remains independent. No automatic real task execution or remote writes.",
+      "locales": {
+        "zh-CN": {
+          "displayName": "OpenMirror 7×24",
+          "summary": "真实任务与进度只读查看，另有独立本地演示。",
+          "description": "由用户登录 Jira 或输入 GitLab Token；只读取任务、MR 与 CI 状态，不自动执行真实任务。"
+        }
+      }
+    }
+  }
+}

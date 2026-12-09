@@ -15,7 +15,8 @@
     "README.md",
     "README.zh-CN.md",
     "LICENSE",
-    "real-model.bundle.json"
+    "real-model.bundle.json",
+    "demo"
   ],
   "scripts": {
     "build": "node --check index.mjs",
@@ -111,7 +112,8 @@
     },
     "metadata": {
       "displayName": "Openmirror pipeline",
-      "summary": "7x24 agent pipeline skeleton: discover, write, dual review, gate, merge."
+      "summary": "7x24 agent pipeline skeleton: discover, write, dual review, gate, merge.",
+      "description": "Staged workflow pipeline. For the separate local-only visual dashboard install the demo subpackage."
     },
     "provides": [
       "bundle",

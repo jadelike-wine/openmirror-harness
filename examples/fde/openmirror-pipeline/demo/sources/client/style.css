@@ -1,0 +1,136 @@
+@layer app {
+  .om-sources {
+    padding: 24px;
+    max-width: 1200px;
+    margin: 0 auto;
+    color: var(--agnes-text-primary);
+    font-family: var(--font-sans);
+    line-height: var(--line-height-body);
+  }
+  .om-sources > * + * {
+    margin-top: 20px;
+  }
+  .om-sources-layout {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .om-sources-card {
+    padding: 20px;
+    border: 1px solid var(--agnes-line-primary);
+    border-radius: var(--radius-card);
+    background: var(--agnes-bg-surface);
+    min-width: 0;
+  }
+  .om-sources h2 {
+    font-size: var(--font-size-lg);
+    margin: 0 0 16px;
+  }
+  .om-sources h3 {
+    font-size: var(--font-size-body);
+    margin-top: 24px;
+  }
+  .om-sources-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .om-sources-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .om-sources-tasks,
+  .om-sources-history {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .om-sources-task {
+    display: grid;
+    gap: 6px;
+    width: 100%;
+    text-align: start;
+    padding: 12px;
+    color: inherit;
+    font: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    cursor: pointer;
+  }
+  .om-sources-task:hover {
+    background: var(--agnes-bg-hover);
+  }
+  .om-sources-task[aria-pressed="true"] {
+    background: var(--agnes-bg-selected);
+    border-color: var(--agnes-line-primary);
+  }
+  .om-sources-task:focus-visible {
+    outline: var(--focus-outline);
+    box-shadow: var(--focus-line);
+  }
+  .om-sources-muted {
+    color: var(--agnes-text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .om-sources-id {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    overflow-wrap: anywhere;
+  }
+  .om-sources-stages {
+    padding-inline-start: 24px;
+  }
+  .om-sources-stages > li {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--agnes-line-hairline);
+  }
+  .om-sources-stages p {
+    margin: 8px 0;
+  }
+  .om-sources pre {
+    padding: 12px;
+    background: var(--agnes-bg-code);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: var(--font-size-xs);
+    font-family: var(--font-mono);
+  }
+  .om-sources summary {
+    cursor: pointer;
+  }
+  .om-sources progress {
+    width: 100%;
+    height: 8px;
+    margin-top: 12px;
+    accent-color: var(--agnes-brand-primary);
+  }
+  .om-sources-history > li {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--agnes-line-hairline);
+  }
+  .om-sources time {
+    color: var(--agnes-text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 700px) {
+    .om-sources {
+      padding: 16px;
+    }
+    .om-sources-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .om-sources-card {
+      padding: 16px;
+    }
+  }
+}

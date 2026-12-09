@@ -1,0 +1,136 @@
+@layer app {
+  .om-pipeline {
+    padding: 24px;
+    max-width: 1200px;
+    margin: 0 auto;
+    color: var(--agnes-text-primary);
+    font-family: var(--font-sans);
+    line-height: var(--line-height-body);
+  }
+  .om-pipeline > * + * {
+    margin-top: 20px;
+  }
+  .om-pipeline-layout {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .om-pipeline-card {
+    padding: 20px;
+    border: 1px solid var(--agnes-line-primary);
+    border-radius: var(--radius-card);
+    background: var(--agnes-bg-surface);
+    min-width: 0;
+  }
+  .om-pipeline h2 {
+    font-size: var(--font-size-lg);
+    margin: 0 0 16px;
+  }
+  .om-pipeline h3 {
+    font-size: var(--font-size-body);
+    margin-top: 24px;
+  }
+  .om-pipeline-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .om-pipeline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .om-pipeline-tasks,
+  .om-pipeline-history {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .om-pipeline-task {
+    display: grid;
+    gap: 6px;
+    width: 100%;
+    text-align: start;
+    padding: 12px;
+    color: inherit;
+    font: inherit;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    cursor: pointer;
+  }
+  .om-pipeline-task:hover {
+    background: var(--agnes-bg-hover);
+  }
+  .om-pipeline-task[aria-pressed="true"] {
+    background: var(--agnes-bg-selected);
+    border-color: var(--agnes-line-primary);
+  }
+  .om-pipeline-task:focus-visible {
+    outline: var(--focus-outline);
+    box-shadow: var(--focus-line);
+  }
+  .om-pipeline-muted {
+    color: var(--agnes-text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .om-pipeline-id {
+    font-family: var(--font-mono);
+    font-size: var(--font-size-xs);
+    overflow-wrap: anywhere;
+  }
+  .om-pipeline-stages {
+    padding-inline-start: 24px;
+  }
+  .om-pipeline-stages > li {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--agnes-line-hairline);
+  }
+  .om-pipeline-stages p {
+    margin: 8px 0;
+  }
+  .om-pipeline pre {
+    padding: 12px;
+    background: var(--agnes-bg-code);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: var(--font-size-xs);
+    font-family: var(--font-mono);
+  }
+  .om-pipeline summary {
+    cursor: pointer;
+  }
+  .om-pipeline progress {
+    width: 100%;
+    height: 8px;
+    margin-top: 12px;
+    accent-color: var(--agnes-brand-primary);
+  }
+  .om-pipeline-history > li {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--agnes-line-hairline);
+  }
+  .om-pipeline time {
+    color: var(--agnes-text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 700px) {
+    .om-pipeline {
+      padding: 16px;
+    }
+    .om-pipeline-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .om-pipeline-card {
+      padding: 16px;
+    }
+  }
+}

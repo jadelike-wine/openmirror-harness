@@ -143,3 +143,7 @@ pnpm exec vitest run examples/fde/openmirror-pipeline/test/workflow.test.mjs --m
 - 后端插件是受信任的进程内代码；capability 声明服务于 review 与 policy，不是任意代码隔离。
 - 该骨架只用 `tools` 与公共 `defineWorkflowLoop`，无 sibling import。
 - merge 是写工具且被门禁：定时运行只读、交互运行需人工确认。
+
+## 本地演示可视化入口
+
+通过[独立的本地演示插件](demo/README.zh-CN.md)，在 Web 侧栏查看任务、阶段进度和结果，并启动、暂停、继续。演示包不包含真实连接器，不创建周期性真实任务。

@@ -178,3 +178,7 @@ pnpm exec vitest run examples/fde/openmirror-pipeline/test/workflow.test.mjs --m
   not arbitrary-code isolation.
 - This skeleton uses only `tools` and the public `defineWorkflowLoop`; no sibling imports.
 - Merge is a write tool and is gated: read-only for scheduled runs, human-confirmed for interactive runs.
+
+## Visual local demo
+
+[Install the separate local-only dashboard](demo/README.md) to see tasks, progress, results and start/pause/resume inside Web. The demo has no live connectors and does not create recurring real tasks.
