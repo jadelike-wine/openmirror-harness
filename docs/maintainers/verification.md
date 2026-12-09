@@ -14,6 +14,8 @@ Verify the same revision as the source and documentation you are using. These en
 
 Run from the repository root. Run `mise trust` and `mise install` first. The exact development Node patch comes from [`.node-version`](../../.node-version), supported user range and pnpm pin from [package.json](../../package.json). Use one entry for installs, builds and checks; it prints actual `process.version` and `process.execPath` and verifies a child runtime:
 
+Local builds and checks also accept stable Node 26.x: with Node 26 selected, use `node tools/toolchain/run.mjs <command>` directly. The CI/default mise pin is unchanged. The pinned pnpm and exact parent/child runtime checks still apply. Rebuild native helpers after switching Node versions.
+
 ```sh
 mise exec -- node tools/toolchain/run.mjs install --frozen-lockfile
 mise exec -- node tools/toolchain/run.mjs --filter @agnes/host build:native

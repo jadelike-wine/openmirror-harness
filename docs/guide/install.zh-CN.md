@@ -70,6 +70,8 @@ mise exec -- node agnes.mjs --help
 
 安装 mise 并使用上述仓库本地配置。[`.node-version`](../../.node-version) 固定开发 Node 补丁版本，`engines.node` 表示用户运行时支持范围。入口在构建／检查前校验 Node、固定 pnpm 和子进程运行时，不改全局 shell 或已有 daemon。根目录没有 `pnpm build`；`@agnes/cli build:local` 生成完整本地分发。
 
+本地构建和检查也接受正式版 Node 26.x：选中 Node 26 后，直接运行 `node tools/toolchain/run.mjs <command>`。CI 和 mise 默认 pin 不变，固定 pnpm 及父子进程精确版本、可执行文件校验仍然生效。切换 Node 版本后须重新构建原生 helper。
+
 输出位于 `packages/cli/dist/local/`，包括 `agnes.mjs`、daemon、worker、Web 与平台所需辅助资源。搬运时保持整个目录，不要只复制入口文件。`@agnes/web build` 仅构建 Web，不能替代完整本地分发。
 
 Linux 可由系统包管理器安装 bubblewrap（例如 Debian/Ubuntu 的 `apt install bubblewrap`）；若运行环境禁用 user namespace，默认沙箱会拒绝命令工具，见[排错](troubleshooting.zh-CN.md)。

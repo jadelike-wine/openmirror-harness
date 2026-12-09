@@ -76,6 +76,8 @@ mise exec -- node agnes.mjs --help
 
 Install mise and use the repository-local configuration above. The exact development Node patch is owned by [`.node-version`](../../.node-version); `engines.node` is the supported user runtime range. The entry verifies Node, pinned pnpm and a child runtime before each build/check, without changing your global shell or existing daemon. There is no root `pnpm build` script. The CLI package's `build:local` creates the complete local distribution.
 
+Local builds and checks also accept stable Node 26.x: with Node 26 selected, use `node tools/toolchain/run.mjs <command>` directly. The CI/default mise pin is unchanged. The pinned pnpm and exact parent/child runtime checks still apply. Rebuild native helpers after switching Node versions.
+
 Output is written to `packages/cli/dist/local/`, including `agnes.mjs`, daemon, worker, Web, and platform resources. Move the entire directory when relocating a build. `@agnes/web build` builds only the Web package and cannot replace the full local distribution.
 
 On Linux, install bubblewrap through your system package manager, for example `apt install bubblewrap` on Debian/Ubuntu. If user namespaces are disabled, the default sandbox refuses command tools; see [troubleshooting](troubleshooting.md).

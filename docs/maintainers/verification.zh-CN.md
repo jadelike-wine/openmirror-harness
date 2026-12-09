@@ -10,6 +10,8 @@
 
 从仓库根目录执行，先运行 `mise trust` 和 `mise install`。开发 Node 补丁版本由 [`.node-version`](../../.node-version) 固定，用户支持范围和 pnpm pin 见 [package.json](../../package.json)。安装、构建和检查统一走同一入口；它打印实际 `process.version`、`process.execPath` 并核验子进程运行时：
 
+本地构建和检查也接受正式版 Node 26.x：选中 Node 26 后，直接运行 `node tools/toolchain/run.mjs <command>`。CI 和 mise 默认 pin 不变，固定 pnpm 及父子进程精确版本、可执行文件校验仍然生效。切换 Node 版本后须重新构建原生 helper。
+
 ```sh
 mise exec -- node tools/toolchain/run.mjs install --frozen-lockfile
 mise exec -- node tools/toolchain/run.mjs --filter @agnes/host build:native

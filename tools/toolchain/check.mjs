@@ -12,12 +12,14 @@ function fail(message) {
   throw new Error(`Toolchain mismatch: ${message}\nFix from the repository root: ${fix}`)
 }
 
-export function assertRuntime(runtime, expected = { version: `v${pin}`, execPath: process.execPath }) {
-  if (
-    runtime.version !== expected.version ||
-    realpathSync(runtime.execPath) !== realpathSync(expected.execPath)
-  )
-    fail(`expected ${JSON.stringify(expected)}, actual ${JSON.stringify(runtime)}`)
+export function assertRuntime(runtime, expected) {
+  // Local Node 26 is admitted; an explicit expectation (child probe) stays patch-exact.
+  const versionMatches = expected
+    ? runtime.version === expected.version
+    : runtime.version === `v${pin}` || /^v26\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(runtime.version)
+  const target = expected ?? { version: `v${pin} or stable v26.x`, execPath: process.execPath }
+  if (!versionMatches || realpathSync(runtime.execPath) !== realpathSync(target.execPath))
+    fail(`expected ${JSON.stringify(target)}, actual ${JSON.stringify(runtime)}`)
 }
 
 // Only verification/build subprocesses receive this PATH. Never change the shell, global Node,
@@ -102,7 +104,7 @@ export function checkToolchain(env = process.env) {
   const reported = /^# AGH_TOOLCHAIN_RUNTIME (\{[^\n]+\})\r?$/m.exec(output)?.[1]
   if (!reported) fail('the test-runner child did not report its runtime')
   const child = JSON.parse(reported)
-  assertRuntime(child)
+  assertRuntime(child, runtime)
   process.stdout.write(
     `Toolchain OK ${JSON.stringify(runtime)} ${packageManager}; runner ${JSON.stringify(child)}\n`,
   )
